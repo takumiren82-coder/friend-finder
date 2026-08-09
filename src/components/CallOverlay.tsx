@@ -269,6 +269,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
         if (status !== "SUBSCRIBED") return;
         // Announce readiness so the peer can (re)flush its buffered ICE.
         channel.send({ type: "broadcast", event: "hello", payload: { from: myId } });
+        sendTrCfg();
         try {
           let stream: MediaStream;
           try {
