@@ -465,6 +465,35 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     }
   };
 
+  // ---------- live translation ----------
+  // Enabled only when: both languages are known and different, the peer has
+  // explicitly consented to their voice being processed, and I picked a
+  // language for myself. Anything missing → translation stays off and the call
+  // behaves exactly as before.
+  const trReady = !!myLang && !!peerLang && myLang !== peerLang && peerConsent === true;
+  const {
+    state: trState,
+    captions,
+    error: trError,
+  } = useCallTranslation({
+    stream: remoteStream,
+    enabled: trReady && phase === "in-call",
+    from: peerLang,
+    to: myLang,
+    script,
+  });
+  const voiceStatus = useMemo(() => voiceLayerStatus(), []);
+  const trBadge =
+    !myLang ? "Translation off"
+    : !peerLang ? "Waiting for their language…"
+    : myLang === peerLang ? "Same language — no translation"
+    : peerConsent === false ? "They declined voice translation"
+    : peerConsent === null ? "Waiting for their consent…"
+    : trState === "unavailable" || trState === "degraded" ? "Translation reconnecting…"
+    : trState === "processing" ? "Translating…"
+    : trState === "listening" ? "Live translation on"
+    : "Connecting translation…";
+
   const label =
     phase === "ringing" ? (mode === "outgoing" ? "Calling…" : "Incoming call…")
     : phase === "connecting" ? "Connecting…"
