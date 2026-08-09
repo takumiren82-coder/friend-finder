@@ -241,6 +241,14 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
         } else if (myAnswer.current) {
           channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer: myAnswer.current } });
         }
+        // Piggyback the translation config so a late-joining peer gets it.
+        sendTrCfg();
+      })
+      .on("broadcast", { event: "tcfg" }, ({ payload }) => {
+        if (payload.from === myId) return;
+        const p = payload as { lang?: unknown; consent?: unknown };
+        setPeerLang(isLangCode(p.lang) ? p.lang : null);
+        setPeerConsent(typeof p.consent === "boolean" ? p.consent : null);
       })
       .on("broadcast", { event: "ice" }, async ({ payload }) => {
         if (payload.from === myId) return;
