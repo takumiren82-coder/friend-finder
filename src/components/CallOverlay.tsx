@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PhoneOff,
   Phone,
@@ -11,9 +11,13 @@ import {
   Volume2,
   VolumeX,
   NotebookPen,
+  Languages,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useCallTranslation } from "@/hooks/useCallTranslation";
+import { LANGUAGES, isLangCode, scriptSupported, type LangCode, type Script } from "@/lib/translation/languages";
+import { voiceLayerStatus } from "@/lib/translation/providers";
 
 // WebRTC audio call over Supabase realtime broadcast for SDP/ICE exchange.
 // Uses public STUN only, so it works on same-network / non-symmetric-NAT setups;
