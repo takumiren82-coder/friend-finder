@@ -179,6 +179,9 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       remoteStreamRef.current = stream;
       if (remoteAudioRef.current) remoteAudioRef.current.srcObject = stream;
       if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+      // Exposed as state so the translation layer can tap the same stream we
+      // are already playing (no second mic, no extra media request).
+      setRemoteStream(stream);
       setPhase("in-call");
     };
     pc.onconnectionstatechange = () => {
