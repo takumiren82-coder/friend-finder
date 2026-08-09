@@ -896,7 +896,9 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       <div className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-4 bg-gradient-to-t from-black/85 to-transparent px-4 pb-8 pt-10">
         {controls}
       </div>
+      {captionStrip}
       {noteSheet}
+      {trSheet}
     </div>
   );
 }
