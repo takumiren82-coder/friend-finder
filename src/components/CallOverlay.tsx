@@ -538,8 +538,123 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   const selfInitial = "Y"; // "You"
   const peerInitial = peerName.charAt(0).toUpperCase();
 
+  // Live captions of the other person, translated into my language.
+  const captionStrip =
+    trReady && captions.length ? (
+      <div className="pointer-events-none absolute inset-x-0 bottom-[132px] z-20 flex flex-col items-center gap-1 px-4">
+        {captions.slice(-2).map((c) => (
+          <div
+            key={c.id}
+            className={`max-w-md rounded-2xl bg-black/70 px-4 py-2 text-center text-[14px] leading-snug text-foreground backdrop-blur-sm ${
+              c.partial ? "opacity-80" : ""
+            }`}
+          >
+            {c.translated}
+            <span className="mt-0.5 block text-[11px] text-muted-foreground">{c.source}</span>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  const trSheet = trOpen ? (
+    <div className="absolute inset-0 z-40 flex items-end bg-black/70 backdrop-blur-sm" onClick={() => setTrOpen(false)}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[85%] w-full overflow-y-auto rounded-t-3xl border-t border-border bg-[#0c0c0f] px-5 pb-8 pt-5"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="font-heading text-sm font-semibold text-foreground">Live translation</h3>
+          <button onClick={() => setTrOpen(false)} aria-label="Close" className="text-muted-foreground">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <p className="mb-2 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">I speak / read</p>
+        <div className="mb-4 grid grid-cols-2 gap-2">
+          {LANGUAGES.map((l) => (
+            <button
+              key={l.code}
+              onClick={() => setMyLang(l.code)}
+              className={`rounded-xl border px-3 py-2 text-left text-[13px] ${
+                myLang === l.code
+                  ? "border-primary/70 bg-primary/15 text-primary"
+                  : "border-border bg-card text-foreground"
+              }`}
+            >
+              {l.label}
+              <span className="block text-[11px] text-muted-foreground">{l.native}</span>
+            </button>
+          ))}
+        </div>
+
+        {myLang && scriptSupported(myLang) && (
+          <div className="mb-4 flex items-center gap-2">
+            {(["native", "roman"] as Script[]).map((s) => (
+              <button
+                key={s}
+                onClick={() => setScript(s)}
+                className={`rounded-full border px-3 py-1.5 text-[12px] ${
+                  script === s ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-muted-foreground"
+                }`}
+              >
+                {s === "native" ? "Native script" : "Roman (Hinglish)"}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mb-4 rounded-xl border border-border bg-card px-4 py-3 text-[12px] text-muted-foreground">
+          They speak:{" "}
+          <span className="text-foreground">
+            {peerLang ? LANGUAGES.find((l) => l.code === peerLang)?.label : "not selected yet"}
+          </span>
+          <span className="mt-1 block">Status: {trBadge}</span>
+        </div>
+
+        <p className="mb-2 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">Voice consent</p>
+        <p className="mb-3 text-[12px] text-muted-foreground">
+          Allow my voice to be used for translated speech during this call? Audio is processed only while you speak and
+          is never stored.
+        </p>
+        <div className="mb-4 flex gap-2">
+          <button
+            onClick={() => setMyConsent(true)}
+            className={`flex-1 rounded-xl border px-3 py-2 text-[13px] ${
+              myConsent === true ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-foreground"
+            }`}
+          >
+            Allow
+          </button>
+          <button
+            onClick={() => setMyConsent(false)}
+            className={`flex-1 rounded-xl border px-3 py-2 text-[13px] ${
+              myConsent === false ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-foreground"
+            }`}
+          >
+            Decline
+          </button>
+        </div>
+
+        {!voiceStatus.available && (
+          <p className="rounded-xl border border-border bg-[#141417] px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
+            Voice-identity preservation is currently unavailable, so translation is delivered as live text while the
+            original call audio keeps playing. No generic AI voice is substituted.
+          </p>
+        )}
+        {trError && <p className="mt-3 text-[11px] text-primary">{trError}</p>}
+      </div>
+    </div>
+  ) : null;
+
   const controls = (
     <>
+      <button
+        onClick={() => setTrOpen(true)}
+        aria-label="Translation"
+        className={`ember-ctrl ${trReady && trState !== "idle" ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
+      >
+        <Languages className="h-[22px] w-[22px]" />
+      </button>
       <button
         onClick={toggleMute}
         aria-label="Mute"
