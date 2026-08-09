@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   PhoneOff,
   Phone,
@@ -11,9 +11,13 @@ import {
   Volume2,
   VolumeX,
   NotebookPen,
+  Languages,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { useCallTranslation } from "@/hooks/useCallTranslation";
+import { LANGUAGES, isLangCode, scriptSupported, type LangCode, type Script } from "@/lib/translation/languages";
+import { voiceLayerStatus } from "@/lib/translation/providers";
 
 // WebRTC audio call over Supabase realtime broadcast for SDP/ICE exchange.
 // Uses public STUN only, so it works on same-network / non-symmetric-NAT setups;
@@ -68,6 +72,22 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   const [loud, setLoud] = useState(true);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
+  // ---------- live translation layer (additive; call works with it off) ------
+  const LANG_KEY = "ember_call_lang";
+  const [trOpen, setTrOpen] = useState(false);
+  const [myLang, setMyLang] = useState<LangCode | null>(null);
+  const [peerLang, setPeerLang] = useState<LangCode | null>(null);
+  const [script, setScript] = useState<Script>("native");
+  // Explicit consent for MY voice to be processed for translated speech.
+  const [myConsent, setMyConsent] = useState<boolean | null>(null);
+  const [peerConsent, setPeerConsent] = useState<boolean | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const cfgRef = useRef<{ lang: LangCode | null; consent: boolean | null; script: Script }>({
+    lang: null,
+    consent: null,
+    script: "native",
+  });
+  cfgRef.current = { lang: myLang, consent: myConsent, script };
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>({ x: 16, y: 16 });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -108,6 +128,38 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     }
   };
 
+  // Restore the language this device picked last time (never the consent —
+  // consent is asked again for every call, by design).
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { lang?: unknown; script?: unknown };
+        if (isLangCode(parsed.lang)) setMyLang(parsed.lang);
+        if (parsed.script === "roman" || parsed.script === "native") setScript(parsed.script);
+      }
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tell the peer which language I read and whether my voice may be processed.
+  const sendTrCfg = () => {
+    const c = cfgRef.current;
+    chRef.current?.send({
+      type: "broadcast",
+      event: "tcfg",
+      payload: { from: myId, lang: c.lang, consent: c.consent },
+    });
+  };
+  useEffect(() => {
+    if (!accepted) return;
+    sendTrCfg();
+    try {
+      localStorage.setItem(LANG_KEY, JSON.stringify({ lang: myLang, script }));
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myLang, myConsent, script, accepted]);
+
   useEffect(() => {
     if (!accepted) return;
     const channel = supabase.channel(`call:${room}`, { config: { broadcast: { self: false } } });
@@ -127,6 +179,9 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       remoteStreamRef.current = stream;
       if (remoteAudioRef.current) remoteAudioRef.current.srcObject = stream;
       if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+      // Exposed as state so the translation layer can tap the same stream we
+      // are already playing (no second mic, no extra media request).
+      setRemoteStream(stream);
       setPhase("in-call");
     };
     pc.onconnectionstatechange = () => {
@@ -186,6 +241,14 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
         } else if (myAnswer.current) {
           channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer: myAnswer.current } });
         }
+        // Piggyback the translation config so a late-joining peer gets it.
+        sendTrCfg();
+      })
+      .on("broadcast", { event: "tcfg" }, ({ payload }) => {
+        if (payload.from === myId) return;
+        const p = payload as { lang?: unknown; consent?: unknown };
+        setPeerLang(isLangCode(p.lang) ? p.lang : null);
+        setPeerConsent(typeof p.consent === "boolean" ? p.consent : null);
       })
       .on("broadcast", { event: "ice" }, async ({ payload }) => {
         if (payload.from === myId) return;
@@ -206,6 +269,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
         if (status !== "SUBSCRIBED") return;
         // Announce readiness so the peer can (re)flush its buffered ICE.
         channel.send({ type: "broadcast", event: "hello", payload: { from: myId } });
+        sendTrCfg();
         try {
           let stream: MediaStream;
           try {
@@ -401,6 +465,35 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     }
   };
 
+  // ---------- live translation ----------
+  // Enabled only when: both languages are known and different, the peer has
+  // explicitly consented to their voice being processed, and I picked a
+  // language for myself. Anything missing → translation stays off and the call
+  // behaves exactly as before.
+  const trReady = !!myLang && !!peerLang && myLang !== peerLang && peerConsent === true;
+  const {
+    state: trState,
+    captions,
+    error: trError,
+  } = useCallTranslation({
+    stream: remoteStream,
+    enabled: trReady && phase === "in-call",
+    from: peerLang,
+    to: myLang,
+    script,
+  });
+  const voiceStatus = useMemo(() => voiceLayerStatus(), []);
+  const trBadge =
+    !myLang ? "Translation off"
+    : !peerLang ? "Waiting for their language…"
+    : myLang === peerLang ? "Same language — no translation"
+    : peerConsent === false ? "They declined voice translation"
+    : peerConsent === null ? "Waiting for their consent…"
+    : trState === "unavailable" || trState === "degraded" ? "Translation reconnecting…"
+    : trState === "processing" ? "Translating…"
+    : trState === "listening" ? "Live translation on"
+    : "Connecting translation…";
+
   const label =
     phase === "ringing" ? (mode === "outgoing" ? "Calling…" : "Incoming call…")
     : phase === "connecting" ? "Connecting…"
@@ -445,8 +538,123 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   const selfInitial = "Y"; // "You"
   const peerInitial = peerName.charAt(0).toUpperCase();
 
+  // Live captions of the other person, translated into my language.
+  const captionStrip =
+    trReady && captions.length ? (
+      <div className="pointer-events-none absolute inset-x-0 bottom-[132px] z-20 flex flex-col items-center gap-1 px-4">
+        {captions.slice(-2).map((c) => (
+          <div
+            key={c.id}
+            className={`max-w-md rounded-2xl bg-black/70 px-4 py-2 text-center text-[14px] leading-snug text-foreground backdrop-blur-sm ${
+              c.partial ? "opacity-80" : ""
+            }`}
+          >
+            {c.translated}
+            <span className="mt-0.5 block text-[11px] text-muted-foreground">{c.source}</span>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  const trSheet = trOpen ? (
+    <div className="absolute inset-0 z-40 flex items-end bg-black/70 backdrop-blur-sm" onClick={() => setTrOpen(false)}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[85%] w-full overflow-y-auto rounded-t-3xl border-t border-border bg-[#0c0c0f] px-5 pb-8 pt-5"
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="font-heading text-sm font-semibold text-foreground">Live translation</h3>
+          <button onClick={() => setTrOpen(false)} aria-label="Close" className="text-muted-foreground">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <p className="mb-2 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">I speak / read</p>
+        <div className="mb-4 grid grid-cols-2 gap-2">
+          {LANGUAGES.map((l) => (
+            <button
+              key={l.code}
+              onClick={() => setMyLang(l.code)}
+              className={`rounded-xl border px-3 py-2 text-left text-[13px] ${
+                myLang === l.code
+                  ? "border-primary/70 bg-primary/15 text-primary"
+                  : "border-border bg-card text-foreground"
+              }`}
+            >
+              {l.label}
+              <span className="block text-[11px] text-muted-foreground">{l.native}</span>
+            </button>
+          ))}
+        </div>
+
+        {myLang && scriptSupported(myLang) && (
+          <div className="mb-4 flex items-center gap-2">
+            {(["native", "roman"] as Script[]).map((s) => (
+              <button
+                key={s}
+                onClick={() => setScript(s)}
+                className={`rounded-full border px-3 py-1.5 text-[12px] ${
+                  script === s ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-muted-foreground"
+                }`}
+              >
+                {s === "native" ? "Native script" : "Roman (Hinglish)"}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mb-4 rounded-xl border border-border bg-card px-4 py-3 text-[12px] text-muted-foreground">
+          They speak:{" "}
+          <span className="text-foreground">
+            {peerLang ? LANGUAGES.find((l) => l.code === peerLang)?.label : "not selected yet"}
+          </span>
+          <span className="mt-1 block">Status: {trBadge}</span>
+        </div>
+
+        <p className="mb-2 text-[11px] uppercase tracking-[0.2em] text-muted-foreground">Voice consent</p>
+        <p className="mb-3 text-[12px] text-muted-foreground">
+          Allow my voice to be used for translated speech during this call? Audio is processed only while you speak and
+          is never stored.
+        </p>
+        <div className="mb-4 flex gap-2">
+          <button
+            onClick={() => setMyConsent(true)}
+            className={`flex-1 rounded-xl border px-3 py-2 text-[13px] ${
+              myConsent === true ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-foreground"
+            }`}
+          >
+            Allow
+          </button>
+          <button
+            onClick={() => setMyConsent(false)}
+            className={`flex-1 rounded-xl border px-3 py-2 text-[13px] ${
+              myConsent === false ? "border-primary/70 bg-primary/15 text-primary" : "border-border text-foreground"
+            }`}
+          >
+            Decline
+          </button>
+        </div>
+
+        {!voiceStatus.available && (
+          <p className="rounded-xl border border-border bg-[#141417] px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
+            Voice-identity preservation is currently unavailable, so translation is delivered as live text while the
+            original call audio keeps playing. No generic AI voice is substituted.
+          </p>
+        )}
+        {trError && <p className="mt-3 text-[11px] text-primary">{trError}</p>}
+      </div>
+    </div>
+  ) : null;
+
   const controls = (
     <>
+      <button
+        onClick={() => setTrOpen(true)}
+        aria-label="Translation"
+        className={`ember-ctrl ${trReady && trState !== "idle" ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
+      >
+        <Languages className="h-[22px] w-[22px]" />
+      </button>
       <button
         onClick={toggleMute}
         aria-label="Mute"
@@ -598,7 +806,9 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
 
         {/* Controls */}
         <div className="mt-auto flex flex-wrap items-center justify-center gap-5 pb-2">{controls}</div>
+        {captionStrip}
         {noteSheet}
+        {trSheet}
       </div>
     );
   }
@@ -686,7 +896,9 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       <div className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-4 bg-gradient-to-t from-black/85 to-transparent px-4 pb-8 pt-10">
         {controls}
       </div>
+      {captionStrip}
       {noteSheet}
+      {trSheet}
     </div>
   );
 }
