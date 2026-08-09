@@ -1,4 +1,4 @@
-# Friend Finder
+# Kind Connect
 
 .
 
@@ -6,7 +6,7 @@ This project was built with [Lovable](https://lovable.dev).
 
 ## Build with Lovable
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/5a9a7edf-a73c-4736-ab36-d4332b699a53).
+Continue developing this project in the [Lovable editor](https://lovable.dev/projects/0d2be7a5-aa72-4a43-8197-781edc24f6c8).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
 - **Stay in sync**: every change made in Lovable is committed straight to this repository.
