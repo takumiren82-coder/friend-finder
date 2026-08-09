@@ -128,6 +128,38 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     }
   };
 
+  // Restore the language this device picked last time (never the consent —
+  // consent is asked again for every call, by design).
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { lang?: unknown; script?: unknown };
+        if (isLangCode(parsed.lang)) setMyLang(parsed.lang);
+        if (parsed.script === "roman" || parsed.script === "native") setScript(parsed.script);
+      }
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Tell the peer which language I read and whether my voice may be processed.
+  const sendTrCfg = () => {
+    const c = cfgRef.current;
+    chRef.current?.send({
+      type: "broadcast",
+      event: "tcfg",
+      payload: { from: myId, lang: c.lang, consent: c.consent },
+    });
+  };
+  useEffect(() => {
+    if (!accepted) return;
+    sendTrCfg();
+    try {
+      localStorage.setItem(LANG_KEY, JSON.stringify({ lang: myLang, script }));
+    } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myLang, myConsent, script, accepted]);
+
   useEffect(() => {
     if (!accepted) return;
     const channel = supabase.channel(`call:${room}`, { config: { broadcast: { self: false } } });
