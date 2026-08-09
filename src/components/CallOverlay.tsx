@@ -72,6 +72,22 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   const [loud, setLoud] = useState(true);
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
+  // ---------- live translation layer (additive; call works with it off) ------
+  const LANG_KEY = "ember_call_lang";
+  const [trOpen, setTrOpen] = useState(false);
+  const [myLang, setMyLang] = useState<LangCode | null>(null);
+  const [peerLang, setPeerLang] = useState<LangCode | null>(null);
+  const [script, setScript] = useState<Script>("native");
+  // Explicit consent for MY voice to be processed for translated speech.
+  const [myConsent, setMyConsent] = useState<boolean | null>(null);
+  const [peerConsent, setPeerConsent] = useState<boolean | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const cfgRef = useRef<{ lang: LangCode | null; consent: boolean | null; script: Script }>({
+    lang: null,
+    consent: null,
+    script: "native",
+  });
+  cfgRef.current = { lang: myLang, consent: myConsent, script };
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>({ x: 16, y: 16 });
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
