@@ -241,8 +241,12 @@
     align-items: center;
     justify-content: center;
     border-radius: 9999px;
-    background: #141418;
-    border: 1px solid color-mix(in oklab, #ffffff 8%, transparent);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 60%),
+      rgba(18, 18, 24, 0.72);
+    border: 1px solid color-mix(in oklab, #ffffff 12%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(14px);
     color: #f2f2f4;
   }
 }
@@ -286,52 +290,24 @@
   box-shadow: 0 6px 18px -10px color-mix(in oklab, #ff2e3f 75%, transparent);
 }
 
-/* ---- Message "seen" system (delivered = red, seen = blue→violet) ---- */
+/* ---- Own-message bubble (professional pass) ----
+ * One restrained accent gradient for every own message. Read state is shown
+ * with tick icons in the bubble footer, NOT by recolouring the bubble — the
+ * old red/blue→violet "seen" gradients read as playful and are retired. The
+ * legacy class names stay defined (identical styling) so any stale markup
+ * renders the same calm bubble. */
 .ember-msg {
   position: relative;
-  padding-bottom: 10px;
   border-radius: 18px;
 }
-.ember-msg-unseen {
-  background-image: linear-gradient(160deg, rgba(255, 46, 63, 0.22) 0%, rgba(120, 8, 18, 0.28) 100%);
-  border: 1px solid rgba(255, 46, 63, 0.75);
-  box-shadow: 0 8px 26px -14px rgba(255, 46, 63, 0.9);
-}
+.ember-msg-unseen,
 .ember-msg-seen {
-  background-image: linear-gradient(160deg, rgba(38, 132, 255, 0.2) 0%, rgba(120, 40, 200, 0.24) 100%);
-  border: 1px solid rgba(56, 160, 255, 0.75);
-  box-shadow: 0 8px 26px -14px rgba(56, 160, 255, 0.9);
+  background-image: linear-gradient(135deg, var(--gold) 0%, var(--gold-dim) 130%);
+  box-shadow: 0 6px 18px -12px color-mix(in oklab, var(--gold) 80%, transparent);
 }
-/* Status line hugging the bottom curve of the bubble */
-.ember-msg-line {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 5px;
-  height: 3px;
-  border-radius: 999px;
-}
-.ember-msg-unseen .ember-msg-line {
-  background-image: linear-gradient(90deg, #ff2e3f 0%, #ff2e3f 100%);
-}
-.ember-msg-seen .ember-msg-line {
-  background-image: linear-gradient(90deg, #22d3ee 0%, #3b82f6 55%, #a855f7 100%);
-}
-.ember-msg-line::before {
-  content: "";
-  position: absolute;
-  left: -3px;
-  top: 50%;
-  height: 8px;
-  width: 8px;
-  transform: translateY(-50%);
-  border-radius: 999px;
-  background: currentColor;
-}
-.ember-msg-unseen .ember-msg-line::before { color: #ff2e3f; }
-.ember-msg-seen .ember-msg-line::before { color: #22d3ee; }
-.ember-msg-time-unseen { color: #ff5a67; }
-.ember-msg-time-seen { color: #4aa8ff; }
+.ember-msg-line { display: none; }
+.ember-msg-time-unseen,
+.ember-msg-time-seen { color: rgba(255, 255, 255, 0.75); }
 .hub-bubble-theirs {
   background: #141418;
   border: 1px solid color-mix(in oklab, #ffffff 8%, transparent);
@@ -355,4 +331,75 @@
 @keyframes wave-pulse {
   0%, 100% { transform: scaleY(0.5); }
   50% { transform: scaleY(1); }
+}
+
+/* Call-screen avatar pulse rings (ringing states) — slow, subtle, two rings */
+@keyframes call-ring-pulse {
+  0% { transform: scale(1); opacity: 0.45; }
+  80%, 100% { transform: scale(1.55); opacity: 0; }
+}
+.call-pulse-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--gold);
+  animation: call-ring-pulse 2.4s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
+  pointer-events: none;
+}
+.call-pulse-ring-delay { animation-delay: 1.2s; }
+
+/* ---- Premium depth (design pass — high-end dark messenger/fintech refs) ----
+ * Flat surfaces read "sarkari"; premium dark UIs layer: a soft top sheen on
+ * filled surfaces, deep soft shadows, hairline light borders, and glassy
+ * bars with an inner highlight. These helpers carry that layering. */
+.ember-msg-unseen,
+.ember-msg-seen {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -10px 18px -12px rgba(0, 0, 0, 0.35),
+    0 8px 20px -12px color-mix(in oklab, var(--gold) 85%, transparent);
+}
+.hub-bubble-theirs {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 6px 16px -12px rgba(0, 0, 0, 0.9);
+}
+.glass-bar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 55%),
+    color-mix(in oklab, var(--background) 78%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(18px);
+}
+.premium-sheet {
+  background:
+    radial-gradient(120% 60% at 50% 0%, color-mix(in oklab, var(--gold) 9%, transparent) 0%, transparent 55%),
+    linear-gradient(180deg, #121216 0%, #0b0b0e 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 -18px 44px -18px rgba(0, 0, 0, 0.9);
+}
+.vn-play {
+  background-image: linear-gradient(145deg, var(--gold-bright) 0%, var(--gold) 55%, var(--gold-dim) 130%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 8px 18px -8px color-mix(in oklab, var(--gold) 90%, transparent);
+}
+.vn-play-mine {
+  background-image: linear-gradient(145deg, #ffffff 0%, #e8e8ec 60%, #c9c9d2 130%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 18px -8px rgba(0, 0, 0, 0.55);
+}
+.call-stage-bg {
+  background:
+    radial-gradient(90% 45% at 50% 0%, color-mix(in oklab, var(--gold) 16%, transparent) 0%, transparent 60%),
+    radial-gradient(70% 40% at 50% 100%, rgba(20, 20, 60, 0.35) 0%, transparent 65%),
+    linear-gradient(180deg, #0b0b10 0%, #060608 55%, #040405 100%);
+}
+.call-ctrl-label {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.72);
 }

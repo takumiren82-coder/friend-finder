@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   forwardRef,
   memo,
+  Fragment,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Plus, Send, ArrowLeft, Phone, Video, Copy, Check, X, Smile, Mic, MoreVertical, Search, Flame } from "lucide-react";
+import { Plus, Send, ArrowLeft, Phone, Video, Copy, Check, CheckCheck, X, Smile, Mic, MoreVertical, Search, Flame, Loader2, RotateCcw, Wallpaper as WallpaperIcon, LogOut } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { BottomNav } from "@/components/BottomNav";
 import { AttachSheet, type ViewChoice } from "@/components/AttachSheet";
@@ -36,6 +37,10 @@ import {
 } from "@/lib/msg-meta";
 import { MessageActionSheet } from "@/components/MessageActionSheet";
 import { AvatarPicker } from "@/components/AvatarPicker";
+import { AvatarViewer } from "@/components/AvatarViewer";
+import { ChatSettingsSheet } from "@/components/ChatSettingsSheet";
+import { getWallpaper, wallpaperCss } from "@/lib/chat-theme";
+import { compressImage, uploadChatMedia, dataUrlToBlob } from "@/lib/chat-media";
 import { Buffering } from "@/components/Buffering";
 import { readMsgCache, writeMsgCache } from "@/lib/msg-cache";
 import { buildPartnerSeenSet, buildSeenSet, encodeSeen, isSeenMark } from "@/lib/seen";
@@ -78,6 +83,45 @@ function formatIST(iso: string) {
     minute: "2-digit",
     hour12: false,
   });
+}
+
+// Day grouping for date separators in the transcript.
+function dayKey(iso: string) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+function dayLabel(iso: string) {
+  const now = new Date();
+  if (dayKey(iso) === dayKey(now.toISOString())) return "Today";
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (dayKey(iso) === dayKey(y.toISOString())) return "Yesterday";
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: d.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+// An outgoing media message that is still uploading (or failed): rendered
+// immediately from a local object URL, swapped for the stored URL on success.
+interface PendingMedia {
+  tempId: string;
+  payload: MediaPayload;
+  status: "uploading" | "failed";
+  blob: Blob;
+  filename: string;
+  contentType: string;
 }
 
 // Human "last seen" elapsed label based on IST-accurate wall clock (uses UTC
@@ -142,6 +186,13 @@ function PrivateHub() {
   const [myDp, setMyDp] = useState<string>("");
   const [partnerDp, setPartnerDp] = useState<string>("");
   const [dpOpen, setDpOpen] = useState(false);
+  // Full-screen DP viewer + chat settings (wallpaper/accent) + header menu.
+  const [viewerDp, setViewerDp] = useState<{ url: string; name: string } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [wpTick, setWpTick] = useState(0);
+  // Optimistic outgoing media (photo/video/document) still uploading.
+  const [pendingMedia, setPendingMedia] = useState<PendingMedia[]>([]);
   // Partner name learned live from the presence channel (works even when the
   // hidden join marker row never arrived).
   const [presenceName, setPresenceName] = useState<string>("");
@@ -427,6 +478,13 @@ function PrivateHub() {
   }, [room, partnerName, presenceName]);
   const displayName = partnerName || presenceName || savedPartner || "Partner";
 
+  // Chat wallpaper for the message surface (re-read when settings change).
+  const wpCss = useMemo(
+    () => wallpaperCss(getWallpaper(room)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [room, wpTick],
+  );
+
   // Restore cached DPs immediately so avatars show on reload before
   // realtime messages sync.
   useEffect(() => {
@@ -569,8 +627,10 @@ function PrivateHub() {
   };
 
   // Persist a media payload as a normal message using the MEDIA_MARK sentinel.
-  const sendMediaPayload = async (payload: MediaPayload) => {
-    if (!room) return;
+  // Returns true when the row was stored, so the optimistic-upload flow can
+  // tell success from failure.
+  const sendMediaPayload = async (payload: MediaPayload): Promise<boolean> => {
+    if (!room) return false;
     const raw = encodeMedia(payload);
     const reply = replyTo;
     setReplyTo(null);
@@ -592,34 +652,151 @@ function PrivateHub() {
       .single();
     if (error) {
       console.error("Media send failed:", error.message);
-      return;
+      return false;
     }
     if (data) {
       setMessages((prev) => (prev.some((p) => p.id === (data as Message).id) ? prev : [...prev, data as Message]));
     }
+    return true;
+  };
+
+  // ---- Optimistic storage-upload flow (the photo-send fix) ----------------
+  // The bubble renders instantly from a local object URL; the real upload to
+  // Supabase Storage (gallery bucket, same path convention as the working
+  // gallery) runs in the background and the stored URL is inserted as the
+  // message. Any failure flips the bubble to a retry state — never a stuck
+  // spinner.
+  const attemptUpload = async (item: PendingMedia) => {
+    if (!room) return;
+    try {
+      const url = await uploadChatMedia(room, myId, item.blob, item.filename, item.contentType);
+      const ok = await sendMediaPayload({ ...item.payload, url });
+      if (ok) {
+        setPendingMedia((prev) => prev.filter((p) => p.tempId !== item.tempId));
+        URL.revokeObjectURL(item.payload.url);
+      } else {
+        setPendingMedia((prev) =>
+          prev.map((p) => (p.tempId === item.tempId ? { ...p, status: "failed" } : p)),
+        );
+      }
+    } catch {
+      setPendingMedia((prev) =>
+        prev.map((p) => (p.tempId === item.tempId ? { ...p, status: "failed" } : p)),
+      );
+    }
+  };
+
+  const startUpload = (payload: MediaPayload, blob: Blob, filename: string, contentType: string) => {
+    const item: PendingMedia = {
+      tempId: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      payload,
+      status: "uploading",
+      blob,
+      filename,
+      contentType,
+    };
+    setPendingMedia((prev) => [...prev, item]);
+    void attemptUpload(item);
+  };
+
+  const retryPending = (item: PendingMedia) => {
+    setPendingMedia((prev) =>
+      prev.map((p) => (p.tempId === item.tempId ? { ...p, status: "uploading" } : p)),
+    );
+    void attemptUpload({ ...item, status: "uploading" });
+  };
+  const discardPending = (item: PendingMedia) => {
+    setPendingMedia((prev) => prev.filter((p) => p.tempId !== item.tempId));
+    URL.revokeObjectURL(item.payload.url);
   };
 
   const handlePickFile = async (file: File, views: ViewChoice) => {
     setAttachOpen(false);
-    const kind: MediaPayload["kind"] = file.type.startsWith("video") ? "video" : "image";
-    const url = await fileToDataUrl(file);
-    await sendMediaPayload({
-      kind,
-      url,
-      maxViews: views,
-      hue: Math.floor(Math.random() * 5),
-    });
+    const hue = Math.floor(Math.random() * 5);
+    if (!file.type.startsWith("video")) {
+      // Photo: compress first (max ~1600px JPEG) — this alone removes most
+      // of the old multi-MB base64 payload that made sends look hung.
+      const blob = await compressImage(file);
+      if (views === 0) {
+        startUpload(
+          { kind: "image", url: URL.createObjectURL(blob), maxViews: 0, hue },
+          blob,
+          "photo.jpg",
+          "image/jpeg",
+        );
+      } else {
+        // View-limited media stays inline (Crystal Wave), but now carries
+        // the compressed image instead of the raw phone photo.
+        const url = await blobToDataUrl(blob);
+        await sendMediaPayload({ kind: "image", url, maxViews: views, hue });
+      }
+      return;
+    }
+    if (views === 0) {
+      startUpload(
+        { kind: "video", url: URL.createObjectURL(file), maxViews: 0, hue },
+        file,
+        file.name || "video.mp4",
+        file.type || "video/mp4",
+      );
+    } else {
+      const url = await fileToDataUrl(file);
+      await sendMediaPayload({ kind: "video", url, maxViews: views, hue });
+    }
   };
+
   const handleCameraShot = async (dataUrl: string, filterId: string) => {
     const views = cameraOpen?.views ?? 1;
     setCameraOpen(null);
-    await sendMediaPayload({
-      kind: "image",
-      url: dataUrl,
-      maxViews: views,
-      filter: filterId,
-      hue: Math.floor(Math.random() * 5),
-    });
+    const hue = Math.floor(Math.random() * 5);
+    try {
+      const blob = await compressImage(await dataUrlToBlob(dataUrl));
+      if (views === 0) {
+        startUpload(
+          { kind: "image", url: URL.createObjectURL(blob), maxViews: 0, filter: filterId, hue },
+          blob,
+          "photo.jpg",
+          "image/jpeg",
+        );
+      } else {
+        const url = await blobToDataUrl(blob);
+        await sendMediaPayload({ kind: "image", url, maxViews: views, filter: filterId, hue });
+      }
+    } catch {
+      // Fall back to the original capture if conversion fails.
+      await sendMediaPayload({ kind: "image", url: dataUrl, maxViews: views, filter: filterId, hue });
+    }
+  };
+
+  const handlePickDocument = (file: File) => {
+    setAttachOpen(false);
+    startUpload(
+      {
+        kind: "document",
+        url: URL.createObjectURL(file),
+        maxViews: 0,
+        name: file.name,
+        size: file.size,
+      },
+      file,
+      file.name || "document",
+      file.type || "application/octet-stream",
+    );
+  };
+
+  // No location message type exists in the schema, so a location share is a
+  // formatted text message carrying a Google Maps link.
+  const handleShareLocation = () => {
+    setAttachOpen(false);
+    if (!("geolocation" in navigator)) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        void send(`📍 My location\nhttps://www.google.com/maps?q=${latitude},${longitude}`);
+      },
+      () => { /* permission denied / unavailable — nothing sent */ },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
   };
   const handleVoiceSend = async (dataUrl: string, duration: number) => {
     setRecording(false);
@@ -858,7 +1035,11 @@ function PrivateHub() {
               <button
                 key={p.key}
                 onClick={() =>
-                  p.key === "you" ? setDpOpen(true) : navigate({ to: "/hub/status", search: { reelUrl: undefined, reelId: undefined } })
+                  p.key === "you"
+                    ? setDpOpen(true)
+                    : p.dp
+                      ? setViewerDp({ url: p.dp, name: p.nm })
+                      : navigate({ to: "/hub/status", search: { reelUrl: undefined, reelId: undefined } })
                 }
                 className="flex w-[58px] shrink-0 flex-col items-center gap-1.5"
               >
@@ -920,7 +1101,11 @@ function PrivateHub() {
                   <img
                     src={partnerDp}
                     alt={displayName}
-                    className="h-12 w-12 rounded-full object-cover"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewerDp({ url: partnerDp, name: displayName });
+                    }}
+                    className="h-12 w-12 cursor-pointer rounded-full object-cover"
                   />
                 ) : (
                   <span className="flex h-12 w-12 items-center justify-center rounded-full bg-secondary font-heading text-lg font-semibold text-foreground">
@@ -1041,6 +1226,9 @@ function PrivateHub() {
             onDelete={myDp ? removeDp : undefined}
           />
         )}
+        {viewerDp && (
+          <AvatarViewer url={viewerDp.url} name={viewerDp.name} onClose={() => setViewerDp(null)} />
+        )}
       </div>
     );
   }
@@ -1058,11 +1246,16 @@ function PrivateHub() {
   return (
     <div className="hub-chat-bg flex h-[100dvh] w-screen flex-col overflow-hidden">
       <Buffering active={loadingMsgs} label="Syncing messages…" />
-      <header className="flex shrink-0 items-center gap-2.5 border-b border-border/60 bg-background/70 px-3 py-1.5 backdrop-blur-xl">
+      <header className="glass-bar relative flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-1.5">
         <button onClick={backToInbox} className="text-gold" aria-label="Back">
           <ArrowLeft className="h-4 w-4" />
         </button>
-        <div className="relative shrink-0">
+        <button
+          type="button"
+          aria-label="View profile photo"
+          onClick={() => partnerDp && setViewerDp({ url: partnerDp, name: displayName })}
+          className="relative shrink-0"
+        >
           {partnerDp ? (
             <img
               src={partnerDp}
@@ -1077,7 +1270,7 @@ function PrivateHub() {
           {(partnerOnline || partnerPresent) && (
             <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-background bg-emerald-400" />
           )}
-        </div>
+        </button>
         <div className="flex min-w-0 flex-1 flex-col leading-tight">
           <span className="truncate font-heading text-sm font-semibold tracking-wide text-foreground">
             {displayName}
@@ -1108,28 +1301,51 @@ function PrivateHub() {
         >
           <Video className="h-4 w-4" />
         </button>
-        <button
-          onClick={() => setShowLeaveConfirm(true)}
-          className="text-gold"
-          aria-label="More options"
-        >
-          <MoreVertical className="h-4 w-4" />
-        </button>
+        <div className="relative shrink-0">
+          <button
+            onClick={() => setHeaderMenuOpen((v) => !v)}
+            className="text-gold"
+            aria-label="More options"
+          >
+            <MoreVertical className="h-4 w-4" />
+          </button>
+          {headerMenuOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setHeaderMenuOpen(false)} />
+              <div className="premium-sheet absolute right-0 top-8 z-50 w-52 overflow-hidden rounded-2xl border border-border py-1.5">
+                <button
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] text-foreground hover:bg-white/5"
+                >
+                  <WallpaperIcon className="h-4 w-4 text-gold" />
+                  Chat settings
+                </button>
+                <button
+                  onClick={() => {
+                    setHeaderMenuOpen(false);
+                    setShowLeaveConfirm(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] text-foreground hover:bg-white/5"
+                >
+                  <LogOut className="h-4 w-4 text-gold" />
+                  Leave room
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </header>
 
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         className="flex-1 space-y-1.5 overflow-y-auto px-3 py-2.5"
+        style={wpCss ? { background: wpCss } : undefined}
       >
-        {visibleMessages.length > 0 && (
-          <div className="flex justify-center pb-1.5">
-            <span className="rounded-full bg-secondary/70 px-2.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground backdrop-blur">
-              Today
-            </span>
-          </div>
-        )}
-        {visibleMessages.map((m) => {
+        {visibleMessages.map((m, idx) => {
           const mine = m.sender === myId;
           const dragging = swipeId === m.id;
           const { reply, body } = extractReply(m.content);
@@ -1138,9 +1354,18 @@ function PrivateHub() {
           const displayBody = edited ? stripEdit(body) : body;
           const mediaPayload = !deleted && isMedia(displayBody) ? decodeMedia(displayBody) : null;
           const seenByPartner = mine && theirSeen.has(m.id);
+          const prevMsg = idx > 0 ? visibleMessages[idx - 1] : null;
+          const showDaySep = !prevMsg || dayKey(prevMsg.created_at) !== dayKey(m.created_at);
           return (
+            <Fragment key={m.id}>
+            {showDaySep && (
+              <div className="flex justify-center py-1.5">
+                <span className="rounded-full bg-black/45 px-3 py-1 text-[10px] font-medium tracking-wide text-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur">
+                  {dayLabel(m.created_at)}
+                </span>
+              </div>
+            )}
             <div
-              key={m.id}
               className={`flex ${mine ? "justify-end" : "justify-start"}`}
               onTouchStart={(e) => { if (!mine) onTouchStart(e); armLongPress(m, e); }}
               onTouchMove={(e) => { if (!mine) onTouchMove(m.id, e); else if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; } }}
@@ -1189,12 +1414,48 @@ function PrivateHub() {
                 >
                   {edited && <span className="italic opacity-70">edited</span>}
                   {formatIST(m.created_at)}
+                  {mine &&
+                    (seenByPartner ? (
+                      <CheckCheck className="h-3.5 w-3.5 text-sky-300" aria-label="Seen" />
+                    ) : (
+                      <Check className="h-3.5 w-3.5 opacity-80" aria-label="Sent" />
+                    ))}
                 </span>
                 {mine && <span className="ember-msg-line" aria-hidden />}
               </div>
             </div>
+            </Fragment>
           );
         })}
+        {pendingMedia.map((p) => (
+          <div key={p.tempId} className="flex justify-end">
+            <div className="ember-msg ember-msg-unseen relative max-w-[78%] px-3 py-2 text-white">
+              <MediaBubble messageId={p.tempId} media={p.payload} mine />
+              {p.status === "uploading" ? (
+                <span className="mt-1 flex items-center justify-end gap-1.5 text-[10px] font-medium text-white/85">
+                  <Loader2 className="h-3 w-3 animate-spin" /> Sending…
+                </span>
+              ) : (
+                <span className="mt-1 flex items-center justify-end gap-2 text-[10px] font-medium">
+                  <span className="text-white/85">Couldn't send</span>
+                  <button
+                    onClick={() => retryPending(p)}
+                    className="flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 font-semibold text-white"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Retry
+                  </button>
+                  <button
+                    onClick={() => discardPending(p)}
+                    aria-label="Discard"
+                    className="flex h-4 w-4 items-center justify-center rounded-full bg-white/20 text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
         {partnerTyping && (
           <div className="flex justify-start">
             <div className="hub-bubble-theirs flex items-center gap-1 rounded-2xl rounded-bl-sm px-3 py-2.5">
@@ -1207,7 +1468,7 @@ function PrivateHub() {
         <div ref={endRef} />
       </div>
 
-      <div className="shrink-0 border-t border-border/60 bg-background/70 backdrop-blur-xl">
+      <div className="glass-bar shrink-0 border-t border-border/60">
         {replyTo && (
           <div className="flex items-center gap-2 border-b border-border/40 px-3 py-1.5">
             <span className="h-7 w-1 shrink-0 rounded-full bg-primary" />
@@ -1268,6 +1529,8 @@ function PrivateHub() {
           onClose={() => setAttachOpen(false)}
           onPickFile={handlePickFile}
           onOpenCamera={(views) => { setAttachOpen(false); setCameraOpen({ views }); }}
+          onPickDocument={handlePickDocument}
+          onShareLocation={handleShareLocation}
         />
       )}
       {cameraOpen && (
@@ -1281,8 +1544,20 @@ function PrivateHub() {
           mode={call.mode}
           incomingOffer={call.mode === "incoming" ? call.offer : undefined}
           video={call.video}
+          peerDp={partnerDp || undefined}
           onClose={() => setCall(null)}
         />
+      )}
+      {settingsOpen && (
+        <ChatSettingsSheet
+          room={room}
+          myId={myId}
+          onClose={() => setSettingsOpen(false)}
+          onChanged={() => setWpTick((t) => t + 1)}
+        />
+      )}
+      {viewerDp && (
+        <AvatarViewer url={viewerDp.url} name={viewerDp.name} onClose={() => setViewerDp(null)} />
       )}
       {showLeaveConfirm && (
         <div

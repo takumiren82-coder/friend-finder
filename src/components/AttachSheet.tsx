@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { X, Image as ImageIcon, Video as VideoIcon, Camera as CameraIcon, Eye } from "lucide-react";
+import { X, Image as ImageIcon, Video as VideoIcon, Camera as CameraIcon, Eye, FileText, MapPin } from "lucide-react";
 
 export type ViewChoice = 1 | 3 | 5 | 0; // 0 = unlimited
 
@@ -7,6 +7,8 @@ interface Props {
   onClose: () => void;
   onPickFile: (file: File, viewChoice: ViewChoice) => void;
   onOpenCamera: (viewChoice: ViewChoice) => void;
+  onPickDocument?: (file: File) => void;
+  onShareLocation?: () => void;
 }
 
 const CHOICES: { label: string; value: ViewChoice }[] = [
@@ -16,14 +18,20 @@ const CHOICES: { label: string; value: ViewChoice }[] = [
   { label: "Unlimited", value: 0 },
 ];
 
-export function AttachSheet({ onClose, onPickFile, onOpenCamera }: Props) {
+export function AttachSheet({ onClose, onPickFile, onOpenCamera, onPickDocument, onShareLocation }: Props) {
   const [choice, setChoice] = useState<ViewChoice>(1);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (f) onPickFile(f, choice);
+    e.target.value = "";
+  };
+  const handleDoc = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) onPickDocument?.(f);
     e.target.value = "";
   };
 
@@ -31,7 +39,7 @@ export function AttachSheet({ onClose, onPickFile, onOpenCamera }: Props) {
     <div className="fixed inset-0 z-[55] flex items-end bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full rounded-t-2xl border-t border-gold/30 bg-background/95 px-4 pb-6 pt-3 backdrop-blur-xl animate-slide-down"
+        className="premium-sheet w-full rounded-t-3xl border-t border-border px-4 pb-6 pt-3 animate-slide-down"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted-foreground/40" />
         <div className="mb-3 flex items-center justify-between">
@@ -69,10 +77,26 @@ export function AttachSheet({ onClose, onPickFile, onOpenCamera }: Props) {
           <SheetTile icon={<CameraIcon className="h-6 w-6" />} label="Camera" onClick={() => onOpenCamera(choice)} />
           <SheetTile icon={<ImageIcon className="h-6 w-6" />} label="Photo" onClick={() => imageInputRef.current?.click()} />
           <SheetTile icon={<VideoIcon className="h-6 w-6" />} label="Video" onClick={() => videoInputRef.current?.click()} />
+          {onPickDocument && (
+            <SheetTile icon={<FileText className="h-6 w-6" />} label="Document" onClick={() => docInputRef.current?.click()} />
+          )}
+          {onShareLocation && (
+            <SheetTile icon={<MapPin className="h-6 w-6" />} label="Location" onClick={onShareLocation} />
+          )}
         </div>
+        <p className="mt-3 text-[10px] leading-snug text-muted-foreground">
+          Documents and location are sent as regular messages (no view limit).
+        </p>
 
         <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={handleFile} />
         <input ref={videoInputRef} type="file" accept="video/*" hidden onChange={handleFile} />
+        <input
+          ref={docInputRef}
+          type="file"
+          accept=".pdf,.doc,.docx,.txt,.rtf,.zip,.xls,.xlsx,.ppt,.pptx,application/*,text/*"
+          hidden
+          onChange={handleDoc}
+        />
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { ArrowLeft, LogOut, Bookmark, BookOpen, Flame, FileText } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
+import { AvatarViewer } from "@/components/AvatarViewer";
 import { useAuth, displayName, avatarUrl } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { computeStats, getBookmarks } from "@/lib/progress";
@@ -19,6 +21,7 @@ export const Route = createFileRoute("/profile")({
 function ProfilePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [dpView, setDpView] = useState(false);
   const uid = user?.id ?? "guest";
   const stats = computeStats(uid);
   const bookmarks = getBookmarks(uid);
@@ -39,7 +42,12 @@ function ProfilePage() {
       </header>
 
       <section className="mx-4 mt-5 flex items-center gap-4 rounded-2xl border border-[#c9a84c]/25 bg-[#141420] p-4">
-        <div className="h-16 w-16 overflow-hidden rounded-full ring-2 ring-[#c9a84c]">
+        <button
+          type="button"
+          aria-label="View profile photo"
+          onClick={() => avatarUrl(user) && setDpView(true)}
+          className="h-16 w-16 shrink-0 overflow-hidden rounded-full ring-2 ring-[#c9a84c]"
+        >
           {avatarUrl(user) ? (
             <img src={avatarUrl(user)} alt="" className="h-full w-full object-cover" />
           ) : (
@@ -47,7 +55,7 @@ function ProfilePage() {
               {displayName(user).charAt(0).toUpperCase()}
             </div>
           )}
-        </div>
+        </button>
         <div className="min-w-0 flex-1">
           <p className="truncate font-heading text-lg font-semibold">{displayName(user)}</p>
           <p className="truncate text-xs text-neutral-400">{user?.email ?? "Guest reader"}</p>
@@ -101,6 +109,9 @@ function ProfilePage() {
       </section>
 
       <PublicNav active="profile" />
+      {dpView && avatarUrl(user) && (
+        <AvatarViewer url={avatarUrl(user)!} name={displayName(user)} onClose={() => setDpView(false)} />
+      )}
     </div>
   );
 }

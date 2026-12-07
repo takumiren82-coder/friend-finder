@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { PanicButton } from "@/components/PanicButton";
 import { IncomingCallHost } from "@/components/IncomingCallHost";
 import { useAccess } from "@/lib/access-context";
+import { applyStoredAccent } from "@/lib/chat-theme";
 
 export const Route = createFileRoute("/hub")({
   component: HubLayout,
@@ -11,6 +12,11 @@ export const Route = createFileRoute("/hub")({
 function HubLayout() {
   const { privateAccessGranted } = useAccess();
   const navigate = useNavigate();
+
+  // Restore the user's saved chat accent (chat-theme) for the whole hub.
+  useEffect(() => {
+    applyStoredAccent();
+  }, []);
 
   // GUARD: without granted access (default false, or after refresh), redirect
   // instantly to the article list. Children never render.

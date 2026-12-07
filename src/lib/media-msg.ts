@@ -6,7 +6,7 @@
 
 export const MEDIA_MARK = "\u0002MEDIA\u0002";
 
-export type MediaKind = "image" | "video" | "audio";
+export type MediaKind = "image" | "video" | "audio" | "document";
 
 export interface MediaPayload {
   kind: MediaKind;
@@ -21,6 +21,9 @@ export interface MediaPayload {
   filter?: string;
   // For audio: duration ms
   duration?: number;
+  // For documents: original file name + size in bytes
+  name?: string;
+  size?: number;
   // Random hue seed → crystal wave color palette
   hue?: number;
 }

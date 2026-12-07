@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Mic, Play } from "lucide-react";
+import { Play, FileText } from "lucide-react";
 import { MediaPayload, bumpViews, remainingViews } from "@/lib/media-msg";
 import { CrystalWave, PALETTE_COUNT } from "./CrystalWave";
 import { MediaViewer } from "./MediaViewer";
+import { VoiceNote } from "./VoiceNote";
 
 interface Props {
   messageId: string;
@@ -19,17 +20,44 @@ export function MediaBubble({ messageId, media, mine }: Props) {
   const consumed = isLimited && remaining === 0;
   const hue = media.hue ?? Math.abs(hashCode(messageId)) % PALETTE_COUNT;
 
-  // ---- Audio (voice note): always playable inline (no view limit) ----
+  // ---- Audio (voice note): messenger-style player, no view limit ----
   if (media.kind === "audio") {
+    return <VoiceNote url={media.url} mine={mine} durationMs={media.duration} seed={messageId} />;
+  }
+
+  // ---- Document: file card, tap opens the stored file ----
+  if (media.kind === "document") {
+    const sizeLabel =
+      media.size != null
+        ? media.size > 1024 * 1024
+          ? `${(media.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(media.size / 1024))} KB`
+        : "";
     return (
-      <div className="flex items-center gap-2">
-        <div
-          className={`flex h-8 w-8 items-center justify-center rounded-full ${mine ? "bg-white/20" : "bg-primary/25"}`}
+      <a
+        href={media.url}
+        target="_blank"
+        rel="noreferrer"
+        className={`flex min-w-[190px] items-center gap-3 rounded-xl px-2 py-1.5 ${
+          mine ? "bg-white/10" : "bg-white/5"
+        }`}
+      >
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+            mine ? "bg-white text-[#c40f1d]" : "bg-primary text-white"
+          }`}
         >
-          <Mic className="h-4 w-4" />
-        </div>
-        <audio src={media.url} controls className="h-8 max-w-[180px]" />
-      </div>
+          <FileText className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-[13px] font-medium leading-tight">
+            {media.name ?? "Document"}
+          </span>
+          <span className={`text-[10px] ${mine ? "text-white/70" : "text-muted-foreground"}`}>
+            {sizeLabel ? `${sizeLabel} · ` : ""}Tap to open
+          </span>
+        </span>
+      </a>
     );
   }
 

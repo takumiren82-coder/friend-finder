@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { buildRtcConfig, setCallActive } from "@/lib/callRtc";
+import { startCallTone, stopCallTone } from "@/lib/callTones";
 import { useCallTranslation } from "@/hooks/useCallTranslation";
 import { LANGUAGES, isLangCode, scriptSupported, type LangCode, type Script } from "@/lib/translation/languages";
 import { voiceLayerStatus } from "@/lib/translation/providers";
@@ -47,10 +48,15 @@ interface Props {
   incomingOffer?: RTCSessionDescriptionInit;
   // true = video call, false = audio call
   video?: boolean;
+  // peer's profile photo, when the opening screen knows it
+  peerDp?: string;
 }
 
-export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer, video = false }: Props) {
+export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer, video = false, peerDp }: Props) {
   const [phase, setPhase] = useState<Phase>("ringing");
+  // UI-only: the peer's client has announced itself on the channel, so an
+  // outgoing call can progress its status from "Calling…" to "Ringing…".
+  const [peerHeard, setPeerHeard] = useState(false);
   // Incoming calls wait for the user to tap Accept. Requesting the mic from a
   // real user gesture is what makes our audio actually reach the other side on
   // mobile browsers (auto-answer often gets the mic silently blocked).
@@ -80,7 +86,12 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     script: "native",
   });
   cfgRef.current = { lang: myLang, consent: myConsent, script };
-  const [pipPos, setPipPos] = useState<{ x: number; y: number }>({ x: 16, y: 16 });
+  // Self-view tile starts top-right (standard messenger placement) and can
+  // be dragged anywhere from there.
+  const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => ({
+    x: typeof window !== "undefined" ? Math.max(8, window.innerWidth - 112 - 16) : 16,
+    y: 76,
+  }));
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -287,6 +298,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       })
       .on("broadcast", { event: "hello" }, ({ payload }) => {
         if (payload.from === myId) return;
+        setPeerHeard(true);
         peerReady.current = true;
         // Peer just subscribed. Re-send any ICE candidates we already emitted…
         flushLocalIce();
@@ -416,6 +428,21 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     return () => clearInterval(t);
   }, [phase]);
 
+  // Ringtone (incoming, before accept) and ringback (outgoing, while the
+  // peer hasn't picked up). WebAudio-generated, stops the moment the call
+  // state moves on or the overlay unmounts.
+  useEffect(() => {
+    if (!accepted && mode === "incoming") {
+      startCallTone("ringtone");
+      return () => stopCallTone();
+    }
+    if (accepted && mode === "outgoing" && phase === "ringing") {
+      startCallTone("ringback");
+      return () => stopCallTone();
+    }
+    stopCallTone();
+  }, [accepted, mode, phase]);
+
   const endCall = (skipBye = false) => {
     if (!skipBye) chRef.current?.send({ type: "broadcast", event: "bye", payload: { from: myId } });
     setPhase("ended");
@@ -441,16 +468,32 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     setMuted(!!enabled);
   };
 
-  // Loud / earpiece toggle — keeps remote audio audible either way.
+  // Speaker toggle. Where the browser exposes multiple audio outputs
+  // (setSinkId + enumerateDevices), route to a non-default output for
+  // "speaker" and back to the default for "earpiece". Where it doesn't
+  // (most mobile browsers pick the route themselves), fall back to a
+  // volume change so the toggle still does something audible.
   const toggleLoud = () => {
-    const el = remoteAudioRef.current;
     const next = !loud;
-    if (el) {
-      el.volume = next ? 1 : 0.45;
-      const anyEl = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
-      anyEl.setSinkId?.(next ? "" : "").catch(() => {});
-    }
     setLoud(next);
+    const els = [remoteAudioRef.current, remoteVideoRef.current].filter(
+      (e): e is HTMLMediaElement => !!e,
+    );
+    for (const el of els) el.volume = next ? 1 : 0.5;
+    void (async () => {
+      try {
+        const withSink = els as Array<HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> }>;
+        if (!withSink[0]?.setSinkId || !navigator.mediaDevices?.enumerateDevices) return;
+        const outs = (await navigator.mediaDevices.enumerateDevices()).filter(
+          (d) => d.kind === "audiooutput" && d.deviceId,
+        );
+        if (outs.length < 2) return;
+        const target = next
+          ? (outs.find((d) => d.deviceId !== "default") ?? outs[0])
+          : (outs.find((d) => d.deviceId === "default") ?? outs[0]);
+        for (const el of withSink) await el.setSinkId?.(target.deviceId).catch(() => {});
+      } catch { /* routing unsupported — volume fallback already applied */ }
+    })();
   };
 
   // In-call notes, stored locally per room (no backend change).
@@ -556,11 +599,17 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     : trState === "listening" ? "Live translation on"
     : "Connecting translation…";
 
+  const timerLabel = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
   const label =
-    phase === "ringing" ? (mode === "outgoing" ? "Calling…" : "Incoming call…")
-    : phase === "connecting" ? "Connecting…"
-    : phase === "in-call" ? `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`
-    : "Call ended";
+    phase === "ringing"
+      ? mode === "outgoing"
+        ? peerHeard
+          ? "Ringing…"
+          : "Calling…"
+        : "Connecting…"
+      : phase === "connecting" ? "Connecting…"
+      : phase === "in-call" ? timerLabel
+      : "Call ended";
 
   // PiP drag handlers — clamped to viewport with a small safe margin.
   const onPipPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -708,52 +757,44 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     </div>
   ) : null;
 
+  // Labelled control row (standard messenger layout): every applicable
+  // control renders with a text label — voice calls get Mute / Speaker /
+  // Translate / Note / End; video calls additionally get Camera + Switch.
+  // (No "upgrade to video" button: the video transceiver is only negotiated
+  // when the call starts as a video call, so a mid-call upgrade has no
+  // handler in the existing RTC flow.)
+  const ctrlBtn = (
+    key: string,
+    label: string,
+    icon: React.ReactNode,
+    onClick: () => void,
+    active = false,
+  ) => (
+    <button key={key} onClick={onClick} aria-label={label} className="flex w-[60px] flex-col items-center gap-1.5">
+      <span
+        className={`ember-ctrl shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_22px_-12px_rgba(0,0,0,0.9)] backdrop-blur ${
+          active ? "border-primary/70 bg-primary/20 text-primary" : ""
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="call-ctrl-label">{label}</span>
+    </button>
+  );
   const controls = (
     <>
-      <button
-        onClick={() => setTrOpen(true)}
-        aria-label="Translation"
-        className={`ember-ctrl ${trReady && trState !== "idle" ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
-      >
-        <Languages className="h-[22px] w-[22px]" />
-      </button>
-      <button
-        onClick={toggleMute}
-        aria-label="Mute"
-        className={`ember-ctrl ${muted ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
-      >
-        {muted ? <MicOff className="h-[22px] w-[22px]" /> : <Mic className="h-[22px] w-[22px]" />}
-      </button>
-      {video && (
-        <>
-          <button
-            onClick={toggleCam}
-            aria-label="Camera"
-            className={`ember-ctrl ${camOff ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
-          >
-            {camOff ? <VideoOff className="h-[22px] w-[22px]" /> : <VideoIcon className="h-[22px] w-[22px]" />}
-          </button>
-          <button onClick={flipCamera} aria-label="Flip camera" className="ember-ctrl">
-            <SwitchCamera className="h-[22px] w-[22px]" />
-          </button>
-        </>
-      )}
-      <button
-        onClick={toggleLoud}
-        aria-label="Speaker"
-        className={`ember-ctrl ${loud ? "border-primary/70 bg-primary/15 text-primary" : ""}`}
-      >
-        {loud ? <Volume2 className="h-[22px] w-[22px]" /> : <VolumeX className="h-[22px] w-[22px]" />}
-      </button>
-      <button onClick={openNote} aria-label="Note" className="ember-ctrl">
-        <NotebookPen className="h-[22px] w-[22px]" />
-      </button>
-      <button
-        onClick={() => endCall()}
-        aria-label="End call"
-        className="flex h-[52px] w-[52px] items-center justify-center rounded-full bg-primary text-white shadow-[0_10px_26px_-8px_rgba(255,46,63,0.9)] active:scale-95"
-      >
-        <PhoneOff className="h-[22px] w-[22px]" />
+      {ctrlBtn("mute", muted ? "Unmute" : "Mute", muted ? <MicOff className="h-[22px] w-[22px]" /> : <Mic className="h-[22px] w-[22px]" />, toggleMute, muted)}
+      {video &&
+        ctrlBtn("cam", camOff ? "Camera off" : "Camera", camOff ? <VideoOff className="h-[22px] w-[22px]" /> : <VideoIcon className="h-[22px] w-[22px]" />, toggleCam, camOff)}
+      {video && ctrlBtn("flip", "Switch", <SwitchCamera className="h-[22px] w-[22px]" />, () => void flipCamera())}
+      {ctrlBtn("speaker", "Speaker", loud ? <Volume2 className="h-[22px] w-[22px]" /> : <VolumeX className="h-[22px] w-[22px]" />, toggleLoud, loud)}
+      {ctrlBtn("translate", "Translate", <Languages className="h-[22px] w-[22px]" />, () => setTrOpen(true), trReady && trState !== "idle")}
+      {ctrlBtn("note", "Note", <NotebookPen className="h-[22px] w-[22px]" />, openNote)}
+      <button onClick={() => endCall()} aria-label="End call" className="flex w-[64px] flex-col items-center gap-1.5">
+        <span className="flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#e5303f] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_14px_30px_-8px_rgba(229,48,63,0.95)] active:scale-95">
+          <PhoneOff className="h-6 w-6" />
+        </span>
+        <span className="call-ctrl-label">End</span>
       </button>
     </>
   );
@@ -785,16 +826,25 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   // ---------- Incoming: accept / decline gate ----------
   if (!accepted) {
     return (
-      <div className="animate-fade-in fixed inset-0 z-[90] flex flex-col items-center justify-between bg-[#08080a] px-6 pb-14 pt-20">
+      <div className="call-stage-bg animate-fade-in fixed inset-0 z-[90] flex flex-col items-center justify-between px-6 pb-14 pt-20">
         <div className="flex flex-col items-center gap-3">
           <span className="text-[12px] uppercase tracking-[0.28em] text-muted-foreground">
             {video ? "Incoming video call" : "Incoming voice call"}
           </span>
-          <span className="relative mt-6 flex h-[136px] w-[136px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] shadow-[0_0_70px_-12px_rgba(255,46,63,0.95)]">
-            <span className="absolute inset-0 animate-ping rounded-full border border-primary/40" />
-            <span className="flex h-[116px] w-[116px] items-center justify-center rounded-full bg-secondary font-heading text-4xl font-semibold text-foreground">
-              {peerInitial}
-            </span>
+          <span className="relative mt-6 flex h-[136px] w-[136px] items-center justify-center">
+            <span className="call-pulse-ring" />
+            <span className="call-pulse-ring call-pulse-ring-delay" />
+            {peerDp ? (
+              <img
+                src={peerDp}
+                alt={peerName}
+                className="h-[136px] w-[136px] rounded-full border-2 border-primary/70 object-cover shadow-[0_0_70px_-12px_rgba(255,46,63,0.95)]"
+              />
+            ) : (
+              <span className="flex h-[136px] w-[136px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] font-heading text-4xl font-semibold text-foreground shadow-[0_0_70px_-12px_rgba(255,46,63,0.95)]">
+                {peerInitial}
+              </span>
+            )}
           </span>
           <span className="mt-5 font-heading text-[22px] font-semibold text-foreground">{peerName}</span>
           <span className="text-[13px] text-muted-foreground">Ringing…</span>
@@ -806,7 +856,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
             aria-label="Decline call"
             className="flex flex-col items-center gap-2"
           >
-            <span className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#e5303f] text-white shadow-[0_12px_30px_-8px_rgba(229,48,63,0.9)] active:scale-95">
+            <span className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#e5303f] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_12px_30px_-8px_rgba(229,48,63,0.9)] active:scale-95">
               <PhoneOff className="h-7 w-7" />
             </span>
             <span className="text-[12px] text-muted-foreground">Decline</span>
@@ -816,7 +866,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
             aria-label="Accept call"
             className="flex flex-col items-center gap-2"
           >
-            <span className="flex h-[68px] w-[68px] animate-pulse items-center justify-center rounded-full bg-[#2f6bff] text-white shadow-[0_12px_30px_-8px_rgba(47,107,255,0.9)] active:scale-95">
+            <span className="flex h-[68px] w-[68px] animate-pulse items-center justify-center rounded-full bg-[#22a355] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_12px_30px_-8px_rgba(34,163,85,0.9)] active:scale-95">
               {video ? <VideoIcon className="h-7 w-7" /> : <Phone className="h-7 w-7" />}
             </span>
             <span className="text-[12px] text-muted-foreground">Accept</span>
@@ -830,12 +880,16 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
 
   if (!video) {
     return (
-      <div className="animate-fade-in fixed inset-0 z-[80] flex flex-col bg-[#08080a] px-6 pb-10 pt-8">
+      <div className="call-stage-bg animate-fade-in fixed inset-0 z-[80] flex flex-col px-6 pb-10 pt-8">
         <audio ref={remoteAudioRef} autoPlay playsInline />
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-secondary font-heading text-base font-semibold text-foreground">
-            {peerInitial}
-          </span>
+          {peerDp ? (
+            <img src={peerDp} alt={peerName} className="h-11 w-11 rounded-full object-cover" />
+          ) : (
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-secondary font-heading text-base font-semibold text-foreground">
+              {peerInitial}
+            </span>
+          )}
           <div className="flex min-w-0 flex-col leading-tight">
             <span className="truncate font-heading text-[17px] font-semibold text-foreground">{peerName}</span>
             <span className="text-[12px] text-muted-foreground">{label}</span>
@@ -857,17 +911,35 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
           ))}
         </div>
 
-        {/* Glowing avatar */}
+        {/* Glowing avatar — pulse rings while the call is still ringing */}
         <div className="mt-8 flex justify-center">
-          <span className="flex h-[132px] w-[132px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] shadow-[0_0_60px_-10px_rgba(255,46,63,0.95)]">
-            <span className="flex h-[112px] w-[112px] items-center justify-center rounded-full bg-secondary font-heading text-4xl font-semibold text-foreground">
-              {peerInitial}
-            </span>
+          <span className="relative flex h-[132px] w-[132px] items-center justify-center">
+            {phase !== "in-call" && (
+              <>
+                <span className="call-pulse-ring" />
+                <span className="call-pulse-ring call-pulse-ring-delay" />
+              </>
+            )}
+            {peerDp ? (
+              <img
+                src={peerDp}
+                alt={peerName}
+                className="h-[132px] w-[132px] rounded-full border-2 border-primary/70 object-cover shadow-[0_0_60px_-10px_rgba(255,46,63,0.95)]"
+              />
+            ) : (
+              <span className="flex h-[132px] w-[132px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] shadow-[0_0_60px_-10px_rgba(255,46,63,0.95)]">
+                <span className="flex h-[112px] w-[112px] items-center justify-center rounded-full bg-secondary font-heading text-4xl font-semibold text-foreground">
+                  {peerInitial}
+                </span>
+              </span>
+            )}
           </span>
         </div>
+        <p className="mt-5 text-center font-heading text-[19px] font-semibold text-foreground">{peerName}</p>
+        <p className="mt-1 text-center text-[13px] tabular-nums text-muted-foreground">{label}</p>
 
         {/* Controls */}
-        <div className="mt-auto flex flex-wrap items-center justify-center gap-5 pb-2">{controls}</div>
+        <div className="mt-auto flex flex-wrap items-start justify-center gap-x-2 gap-y-3 pb-2">{controls}</div>
         {captionStrip}
         {noteSheet}
         {trSheet}
@@ -904,9 +976,13 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
 
       {/* Top bar */}
       <div className="absolute inset-x-0 top-0 z-20 flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent px-4 pb-8 pt-5">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary font-heading text-sm font-semibold text-foreground">
-          {peerInitial}
-        </span>
+        {peerDp ? (
+          <img src={peerDp} alt={peerName} className="h-10 w-10 rounded-full object-cover" />
+        ) : (
+          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-secondary font-heading text-sm font-semibold text-foreground">
+            {peerInitial}
+          </span>
+        )}
         <div className="flex min-w-0 flex-col leading-tight">
           <span className="truncate font-heading text-[16px] font-semibold text-foreground">{peerName}</span>
           <span className="text-[12px] text-muted-foreground">{label}</span>
@@ -957,7 +1033,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       </div>
 
       {/* Controls */}
-      <div className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-4 bg-gradient-to-t from-black/85 to-transparent px-4 pb-8 pt-10">
+      <div className="absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-start justify-center gap-x-2 gap-y-3 bg-gradient-to-t from-black/85 to-transparent px-4 pb-8 pt-10">
         {controls}
       </div>
       {captionStrip}
