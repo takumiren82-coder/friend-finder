@@ -1,11 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { Images, MessageCircle, Clapperboard, CircleDashed, MonitorPlay } from "lucide-react";
+import { Images, MessageCircle, Clapperboard, CircleDashed, MonitorPlay, Sparkles } from "lucide-react";
 import { useUnreadCount } from "@/hooks/useUnreadCount";
 
 export function BottomNav({
   active,
 }: {
-  active: "gallery" | "chats" | "reels" | "status" | "watch";
+  active: "gallery" | "chats" | "reels" | "status" | "watch" | "ai";
 }) {
   const unread = useUnreadCount();
   const items = [
@@ -14,6 +14,7 @@ export function BottomNav({
     { key: "chats", label: "Chat", to: "/hub", Icon: MessageCircle },
     { key: "watch", label: "Watch", to: "/hub/watch", Icon: MonitorPlay },
     { key: "reels", label: "Reels", to: "/hub/reels", Icon: Clapperboard },
+    { key: "ai", label: "AI Photo", to: "/hub/ai-photo", Icon: Sparkles },
   ] as const;
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-white/5 bg-[#08080a]/95 px-2 pb-3 pt-2.5 backdrop-blur-xl">

@@ -1,26 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { buildRtcConfig } from "@/lib/callRtc";
 
 // Multi-peer (mesh) WebRTC voice chat for Watch Together rooms.
 // Signalling rides on a Supabase realtime broadcast channel; every pair of
 // peers gets its own RTCPeerConnection. The peer with the smaller id always
 // creates the offer, so there is never a glare/collision.
+// ICE config is shared with 1:1 calls (STUN + env-configured TURN).
 
-const RTC_CFG: RTCConfiguration = {
-  iceServers: [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-    {
-      urls: [
-        "turn:openrelay.metered.ca:80",
-        "turn:openrelay.metered.ca:443",
-        "turn:openrelay.metered.ca:443?transport=tcp",
-      ],
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-  ],
-  iceCandidatePoolSize: 4,
-};
+const RTC_CFG: RTCConfiguration = buildRtcConfig();
 
 interface Peer {
   pc: RTCPeerConnection;

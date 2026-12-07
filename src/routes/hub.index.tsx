@@ -642,27 +642,9 @@ function PrivateHub() {
 
   const insertEmoji = (e: string) => composerRef.current?.appendText(e);
 
-  // ---- Incoming call listener (subscribes per room) ----
-  useEffect(() => {
-    if (!room) return;
-    const ch = supabase
-      .channel(`call:${room}`, { config: { broadcast: { self: false } } })
-      .on("broadcast", { event: "offer" }, ({ payload }) => {
-        if (payload.from === myId) return;
-        if (call) return;
-        setCall({
-          mode: "incoming",
-          peerName: payload.peerName || displayName,
-          offer: payload.offer,
-          video: !!payload.video,
-        });
-      })
-      .subscribe();
-    return () => {
-      supabase.removeChannel(ch);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, myId, call]);
+  // Incoming calls are handled globally by <IncomingCallHost /> in the hub
+  // layout (src/components/IncomingCallHost.tsx), which listens on every
+  // known room so calls ring even when this screen is not mounted.
 
   // Broadcast a lightweight "typing" event to the partner (throttled).
   // Stable across renders so the memoized composer doesn't re-render on

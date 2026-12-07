@@ -17,6 +17,7 @@ import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as HubIndexRouteImport } from './routes/hub.index'
+import { Route as HubAiPhotoRouteImport } from './routes/hub.ai-photo'
 import { Route as HubGalleryRouteImport } from './routes/hub.gallery'
 import { Route as HubReelsRouteImport } from './routes/hub.reels'
 import { Route as HubStatusRouteImport } from './routes/hub.status'
@@ -64,6 +65,11 @@ const ArticleIdRoute = ArticleIdRouteImport.update({
 const HubIndexRoute = HubIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubAiPhotoRoute = HubAiPhotoRouteImport.update({
+  id: '/ai-photo',
+  path: '/ai-photo',
   getParentRoute: () => HubRoute,
 } as any)
 const HubGalleryRoute = HubGalleryRouteImport.update({
@@ -115,6 +121,7 @@ export interface FileRoutesByFullPath {
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/article/$id': typeof ArticleIdRoute
+  '/hub/ai-photo': typeof HubAiPhotoRoute
   '/hub/gallery': typeof HubGalleryRoute
   '/hub/reels': typeof HubReelsRoute
   '/hub/status': typeof HubStatusRoute
@@ -132,6 +139,7 @@ export interface FileRoutesByTo {
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/article/$id': typeof ArticleIdRoute
+  '/hub/ai-photo': typeof HubAiPhotoRoute
   '/hub/gallery': typeof HubGalleryRoute
   '/hub/reels': typeof HubReelsRoute
   '/hub/status': typeof HubStatusRoute
@@ -151,6 +159,7 @@ export interface FileRoutesById {
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
   '/article/$id': typeof ArticleIdRoute
+  '/hub/ai-photo': typeof HubAiPhotoRoute
   '/hub/gallery': typeof HubGalleryRoute
   '/hub/reels': typeof HubReelsRoute
   '/hub/status': typeof HubStatusRoute
@@ -171,6 +180,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/sitemap.xml'
     | '/article/$id'
+    | '/hub/ai-photo'
     | '/hub/gallery'
     | '/hub/reels'
     | '/hub/status'
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/sitemap.xml'
     | '/article/$id'
+    | '/hub/ai-photo'
     | '/hub/gallery'
     | '/hub/reels'
     | '/hub/status'
@@ -206,6 +217,7 @@ export interface FileRouteTypes {
     | '/profile'
     | '/sitemap.xml'
     | '/article/$id'
+    | '/hub/ai-photo'
     | '/hub/gallery'
     | '/hub/reels'
     | '/hub/status'
@@ -287,6 +299,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HubIndexRouteImport
       parentRoute: typeof HubRoute
     }
+    '/hub/ai-photo': {
+      id: '/hub/ai-photo'
+      path: '/ai-photo'
+      fullPath: '/hub/ai-photo'
+      preLoaderRoute: typeof HubAiPhotoRouteImport
+      parentRoute: typeof HubRoute
+    }
     '/hub/gallery': {
       id: '/hub/gallery'
       path: '/gallery'
@@ -347,6 +366,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface HubRouteChildren {
+  HubAiPhotoRoute: typeof HubAiPhotoRoute
   HubGalleryRoute: typeof HubGalleryRoute
   HubReelsRoute: typeof HubReelsRoute
   HubStatusRoute: typeof HubStatusRoute
@@ -357,6 +377,7 @@ interface HubRouteChildren {
 }
 
 const HubRouteChildren: HubRouteChildren = {
+  HubAiPhotoRoute: HubAiPhotoRoute,
   HubGalleryRoute: HubGalleryRoute,
   HubReelsRoute: HubReelsRoute,
   HubStatusRoute: HubStatusRoute,
@@ -382,3 +403,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}

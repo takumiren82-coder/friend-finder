@@ -1,6 +1,7 @@
 import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { PanicButton } from "@/components/PanicButton";
+import { IncomingCallHost } from "@/components/IncomingCallHost";
 import { useAccess } from "@/lib/access-context";
 
 export const Route = createFileRoute("/hub")({
@@ -34,6 +35,8 @@ function HubLayout() {
     <div className="min-h-screen bg-background">
       <Outlet />
       <PanicButton />
+      {/* Global incoming-call listener: rings on every hub screen. */}
+      <IncomingCallHost />
     </div>
   );
 }

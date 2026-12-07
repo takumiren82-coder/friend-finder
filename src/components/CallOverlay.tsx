@@ -15,13 +15,24 @@ import {
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { buildRtcConfig, setCallActive } from "@/lib/callRtc";
 import { useCallTranslation } from "@/hooks/useCallTranslation";
 import { LANGUAGES, isLangCode, scriptSupported, type LangCode, type Script } from "@/lib/translation/languages";
 import { voiceLayerStatus } from "@/lib/translation/providers";
 
-// WebRTC audio call over Supabase realtime broadcast for SDP/ICE exchange.
-// Uses public STUN only, so it works on same-network / non-symmetric-NAT setups;
-// enterprise-grade calling would need a TURN server (not free).
+// WebRTC 1:1 voice/video call over a Supabase realtime broadcast channel
+// (`call:${room}`) for SDP/ICE exchange.
+//
+// Signalling is fire-and-forget, so the negotiation core is built around:
+//  - "perfect negotiation" (the callee is the polite peer and rolls back on
+//    glare; the caller ignores colliding offers),
+//  - de-duplication of rebroadcast offers (a repeated offer whose SDP we
+//    already answered just gets the stored answer re-sent, never a full
+//    renegotiation),
+//  - buffered ICE on both sides + a hello/heartbeat that re-flushes ICE and
+//    re-sends SDP until the connection is actually up,
+//  - ICE restart when the connection fails.
+// Media config (STUN + optional env-configured TURN) lives in @/lib/callRtc.
 
 type Mode = "outgoing" | "incoming";
 type Phase = "ringing" | "connecting" | "in-call" | "ended";
@@ -37,25 +48,6 @@ interface Props {
   // true = video call, false = audio call
   video?: boolean;
 }
-
-const RTC_CFG: RTCConfiguration = {
-  // STUN handles most home networks; the free Metered "openrelay" TURN acts
-  // as a fallback so calls also work across symmetric NATs / carrier networks
-  // — this is what fixes "one side hears / sees the other but not vice versa".
-  iceServers: [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-    {
-      urls: [
-        "turn:openrelay.metered.ca:80",
-        "turn:openrelay.metered.ca:443",
-        "turn:openrelay.metered.ca:443?transport=tcp",
-      ],
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-  ],
-  iceCandidatePoolSize: 4,
-};
 
 export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer, video = false }: Props) {
   const [phase, setPhase] = useState<Phase>("ringing");
@@ -104,12 +96,6 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   // Buffered remote ICE candidates that arrived before pc.setRemoteDescription.
   const pendingRemote = useRef<RTCIceCandidateInit[]>([]);
   const peerReady = useRef(false);
-  // Kept so we can re-broadcast the SDP if the peer joined the signalling
-  // channel late (Supabase broadcast is fire-and-forget → lost packets are
-  // the usual cause of "they hear me but I don't hear them").
-  const myOffer = useRef<RTCSessionDescriptionInit | null>(null);
-  const myAnswer = useRef<RTCSessionDescriptionInit | null>(null);
-  const negotiated = useRef(false);
 
   const flushLocalIce = () => {
     const ch = chRef.current;
@@ -127,6 +113,13 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch { /* ignore */ }
     }
   };
+
+  // Tell the global incoming-call host a call UI is on screen so it never
+  // stacks a second incoming call on top of this one.
+  useEffect(() => {
+    setCallActive(true);
+    return () => setCallActive(false);
+  }, []);
 
   // Restore the language this device picked last time (never the consent —
   // consent is asked again for every call, by design).
@@ -163,39 +156,110 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   useEffect(() => {
     if (!accepted) return;
     const channel = supabase.channel(`call:${room}`, { config: { broadcast: { self: false } } });
-
     chRef.current = channel;
 
-    const pc = new RTCPeerConnection(RTC_CFG);
+    const pc = new RTCPeerConnection(buildRtcConfig());
     pcRef.current = pc;
+
+    // ---- negotiation state (perfect negotiation) ----
+    const polite = mode === "incoming";
+    let closed = false;
+    let makingOffer = false;
+    // The caller may offer immediately; the callee only after it has applied
+    // the caller's first offer (after that, either side may renegotiate).
+    let started = mode === "outgoing";
+    let connected = false;
+    let myOfferDesc: RTCSessionDescriptionInit | null = null;
+    let myAnswerDesc: RTCSessionDescriptionInit | null = null;
+
+    const sendOffer = async (iceRestart = false) => {
+      if (closed || makingOffer) return;
+      try {
+        makingOffer = true;
+        const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined);
+        if (closed) return;
+        await pc.setLocalDescription(offer);
+        myOfferDesc = offer;
+        channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer, peerName, video } });
+      } catch { /* ignore */ } finally {
+        makingOffer = false;
+      }
+    };
+
+    const sendAnswer = () => {
+      if (myAnswerDesc) {
+        channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer: myAnswerDesc } });
+      }
+    };
+
+    const handleOffer = async (offer: RTCSessionDescriptionInit) => {
+      if (closed) return;
+      try {
+        // Duplicate rebroadcast of an offer we already answered → just
+        // re-send the stored answer; never renegotiate the same SDP twice.
+        if (myAnswerDesc && pc.remoteDescription && pc.remoteDescription.sdp === offer.sdp) {
+          sendAnswer();
+          return;
+        }
+        const collision = makingOffer || pc.signalingState !== "stable";
+        if (collision) {
+          if (!polite) return; // impolite peer ignores colliding offers
+          await pc.setLocalDescription({ type: "rollback" } as RTCSessionDescriptionInit);
+        }
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        started = true;
+        await applyPendingRemote();
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        myAnswerDesc = answer;
+        sendAnswer();
+        setPhase("connecting");
+      } catch { /* ignore */ }
+    };
+
     // Always declare both directions up front so the SDP carries a sendrecv
     // m-line for audio (and video) even if a track is added a moment later.
     try {
       pc.addTransceiver("audio", { direction: "sendrecv" });
       if (video) pc.addTransceiver("video", { direction: "sendrecv" });
     } catch { /* older browsers */ }
+
+    pc.onnegotiationneeded = () => {
+      if (started && !makingOffer) void sendOffer();
+    };
     pc.ontrack = (e) => {
       const stream = e.streams[0];
+      if (!stream) return;
       remoteStreamRef.current = stream;
-      if (remoteAudioRef.current) remoteAudioRef.current.srcObject = stream;
-      if (remoteVideoRef.current) remoteVideoRef.current.srcObject = stream;
+      // Feed exactly ONE playback element: in video calls the <video> element
+      // carries the audio too. Assigning the stream to the hidden <audio>
+      // element as well played every sound twice (echo).
+      if (video) {
+        const v = remoteVideoRef.current;
+        if (v) {
+          v.srcObject = stream;
+          void v.play().catch(() => {});
+        }
+      } else {
+        const a = remoteAudioRef.current;
+        if (a) {
+          a.srcObject = stream;
+          // Mobile browsers can leave a srcObject-assigned element paused
+          // despite autoPlay; an explicit play() keeps remote audio alive.
+          void a.play().catch(() => {});
+        }
+      }
       // Exposed as state so the translation layer can tap the same stream we
       // are already playing (no second mic, no extra media request).
       setRemoteStream(stream);
       setPhase("in-call");
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") negotiated.current = true;
+      if (pc.connectionState === "connected") connected = true;
       if (pc.connectionState === "failed") {
         // Renegotiate with an ICE restart instead of dying one-way.
-        void (async () => {
-          try {
-            const offer = await pc.createOffer({ iceRestart: true });
-            await pc.setLocalDescription(offer);
-            myOffer.current = offer;
-            channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer, peerName, video } });
-          } catch { /* ignore */ }
-        })();
+        try { pc.restartIce(); } catch { /* ignore */ }
+        if (started) void sendOffer(true);
       }
     };
     pc.onicecandidate = (e) => {
@@ -209,37 +273,29 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     channel
       .on("broadcast", { event: "answer" }, async ({ payload }) => {
         if (payload.from === myId) return;
-        if (pc.signalingState === "have-local-offer") {
+        if (pc.signalingState !== "have-local-offer") return;
+        try {
           await pc.setRemoteDescription(new RTCSessionDescription(payload.answer));
           setPhase("connecting");
           await applyPendingRemote();
-          // Peer is definitely subscribed if we got their answer → re-flush.
           if (!peerReady.current) { peerReady.current = true; flushLocalIce(); }
-        }
-      })
-      .on("broadcast", { event: "offer" }, async ({ payload }) => {
-        // A re-offer (ICE restart / late join) for the callee side.
-        if (payload.from === myId || mode === "outgoing") return;
-        try {
-          await pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          myAnswer.current = answer;
-          channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer } });
-          await applyPendingRemote();
         } catch { /* ignore */ }
+      })
+      .on("broadcast", { event: "offer" }, ({ payload }) => {
+        if (payload.from === myId) return;
+        void handleOffer(payload.offer as RTCSessionDescriptionInit);
       })
       .on("broadcast", { event: "hello" }, ({ payload }) => {
         if (payload.from === myId) return;
         peerReady.current = true;
-        // Peer just subscribed. Re-send any ICE candidates we already emitted.
+        // Peer just subscribed. Re-send any ICE candidates we already emitted…
         flushLocalIce();
         // …and the SDP, in case the first broadcast was sent before they
         // were listening. Without this the peer never gets our media.
-        if (myOffer.current) {
-          channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer: myOffer.current, peerName, video } });
-        } else if (myAnswer.current) {
-          channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer: myAnswer.current } });
+        if (myOfferDesc) {
+          channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer: myOfferDesc, peerName, video } });
+        } else if (myAnswerDesc) {
+          sendAnswer();
         }
         // Piggyback the translation config so a late-joining peer gets it.
         sendTrCfg();
@@ -275,11 +331,17 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
           try {
             stream = await navigator.mediaDevices.getUserMedia({
               audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-              video: video ? { facingMode: "user" } : false,
+              video: video
+                ? { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }
+                : false,
             });
           } catch {
             // Camera busy/denied → still join with audio so the call works.
             stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          }
+          if (closed) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
           }
           localStreamRef.current = stream;
           // Attach to the pre-created transceivers so our media is always
@@ -304,20 +366,10 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
           });
           if (video && localVideoRef.current) localVideoRef.current.srcObject = stream;
 
-
           if (mode === "outgoing") {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            myOffer.current = offer;
-            channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer, peerName, video } });
+            await sendOffer();
           } else if (incomingOffer) {
-            await pc.setRemoteDescription(new RTCSessionDescription(incomingOffer));
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            myAnswer.current = answer;
-            channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer } });
-            setPhase("connecting");
-            await applyPendingRemote();
+            await handleOffer(incomingOffer);
           }
         } catch (e) {
           console.error("call setup failed", e);
@@ -328,18 +380,28 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     // Keep re-announcing until the peer connection is actually up, so a slow
     // network or a late-joining peer can still complete the handshake.
     const retry = setInterval(() => {
-      if (negotiated.current || pc.connectionState === "connected") return;
+      if (connected || pc.connectionState === "connected") return;
       channel.send({ type: "broadcast", event: "hello", payload: { from: myId } });
-      if (myOffer.current) {
-        channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer: myOffer.current, peerName, video } });
-      } else if (myAnswer.current) {
-        channel.send({ type: "broadcast", event: "answer", payload: { from: myId, answer: myAnswer.current } });
+      if (myOfferDesc && pc.signalingState !== "stable") {
+        channel.send({ type: "broadcast", event: "offer", payload: { from: myId, offer: myOfferDesc, peerName, video } });
+      } else if (myAnswerDesc) {
+        sendAnswer();
       }
       flushLocalIce();
-    }, 1500);
+    }, 2000);
+
+    // Outgoing call nobody picks up: stop ringing after a minute.
+    const ringTimeout =
+      mode === "outgoing"
+        ? setTimeout(() => {
+            if (!connected) endCall();
+          }, 60000)
+        : null;
 
     return () => {
+      closed = true;
       clearInterval(retry);
+      if (ringTimeout) clearTimeout(ringTimeout);
       pc.close();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       supabase.removeChannel(channel);
@@ -816,6 +878,8 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
   // ---------- Video call ----------
   return (
     <div className="animate-fade-in fixed inset-0 z-[80] bg-black">
+      {/* Remote audio is carried by the <video> element below; this element
+          is intentionally never assigned a stream in video mode. */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
       <video
         ref={remoteVideoRef}

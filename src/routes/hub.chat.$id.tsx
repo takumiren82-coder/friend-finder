@@ -2,6 +2,7 @@ import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Phone, Video, Plus, Send } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { CallOverlay } from "@/components/CallOverlay";
 import { Avatar } from "./hub.index";
 
 export const Route = createFileRoute("/hub/chat/$id")({
@@ -39,6 +40,7 @@ function PrivateChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [joinCode, setJoinCode] = useState("");
+  const [call, setCall] = useState<{ video: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -118,8 +120,22 @@ function PrivateChat() {
         </Link>
         <Avatar name={name} url={null} size={38} />
         <span className="flex-1 font-heading text-base font-semibold tracking-wide text-gold">{name}</span>
-        <button className="text-gold" aria-label="Call"><Phone className="h-5 w-5" /></button>
-        <button className="text-gold" aria-label="Video"><Video className="h-5 w-5" /></button>
+        <button
+          className="text-gold disabled:opacity-40"
+          aria-label="Call"
+          disabled={!room}
+          onClick={() => setCall({ video: false })}
+        >
+          <Phone className="h-5 w-5" />
+        </button>
+        <button
+          className="text-gold disabled:opacity-40"
+          aria-label="Video"
+          disabled={!room}
+          onClick={() => setCall({ video: true })}
+        >
+          <Video className="h-5 w-5" />
+        </button>
       </header>
 
       {/* Messages */}
@@ -162,6 +178,19 @@ function PrivateChat() {
           SEND <Send className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      {/* 1:1 call (incoming calls for this room ring via the global
+          <IncomingCallHost /> in the hub layout) */}
+      {call && room && (
+        <CallOverlay
+          room={room}
+          myId={myId}
+          peerName={name}
+          mode="outgoing"
+          video={call.video}
+          onClose={() => setCall(null)}
+        />
+      )}
 
       {/* First-time room overlay */}
       {!room && (
