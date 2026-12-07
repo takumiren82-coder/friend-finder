@@ -2,20 +2,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
 // Server function: converts a photo into a premium modern anime
-// illustration using the Google Gemini API directly
-// (model: gemini-2.5-flash-image), with the user's own free AI Studio key.
+// illustration using the Lovable AI Gateway — the exact same pattern as
+// src/lib/anime-ai.functions.ts (stylizeAnime, used by Status creation):
+// endpoint https://ai.gateway.lovable.dev/v1/images/generations, model
+// google/gemini-3.1-flash-image, key from process.env.LOVABLE_API_KEY.
 //
-// The key is read ONLY on the server from process.env.GEMINI_API_KEY and is
-// never sent to the client. The client sends a base64 image (no data-URL
-// prefix, downscaled to ~1024px on the client); we return a base64 image.
+// LOVABLE_API_KEY is auto-provisioned by the Lovable platform, so this
+// feature works with ZERO setup from the user — no API key to create,
+// nothing to paste anywhere. The key is read only on the server and is
+// never sent to the client.
 //
-// Note: src/lib/anime-ai.functions.ts already offers a similar conversion
-// through the Lovable AI Gateway (LOVABLE_API_KEY). This file is the
-// direct-Google variant so the feature can run on a free Gemini API key
-// from Google AI Studio instead of Lovable credits.
-
-const GEMINI_MODEL = "gemini-2.5-flash-image";
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+// The client sends a base64 image (no data-URL prefix, downscaled to
+// ~1024px on the client); we return a base64 PNG of the stylized image.
 
 const StylePrompts: Record<string, string> = {
   modern:
@@ -44,74 +42,59 @@ export const stylizeWithGemini = createServerFn({ method: "POST" })
       .parse(data),
   )
   .handler(async ({ data }) => {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) {
-      throw new Error(
-        "AI Photo Style is not configured yet. Add a free Gemini API key (GEMINI_API_KEY) to enable it.",
-      );
+      // On Lovable this key is auto-provisioned, so the user has nothing
+      // to set up — this only fires if the app runs outside Lovable.
+      throw new Error("AI Photo Style abhi ready nahi hai. Thodi der baad phir try karo.");
     }
+
+    const prompt = StylePrompts[data.style] ?? StylePrompts.modern;
+    const dataUrl = `data:${data.mimeType};base64,${data.imageBase64}`;
 
     let res: Response;
     try {
-      res = await fetch(GEMINI_URL, {
+      res = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
         method: "POST",
         headers: {
+          Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
-          contents: [
+          model: "google/gemini-3.1-flash-image",
+          messages: [
             {
-              parts: [
-                { text: StylePrompts[data.style] ?? StylePrompts.modern },
-                { inlineData: { mimeType: data.mimeType, data: data.imageBase64 } },
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: dataUrl } },
               ],
             },
           ],
-          generationConfig: { responseModalities: ["IMAGE"] },
+          modalities: ["image", "text"],
         }),
       });
     } catch {
-      throw new Error("Could not reach the AI service. Check your connection and try again.");
+      throw new Error("AI service tak pahunch nahi paya. Connection check karke phir try karo.");
     }
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       if (res.status === 429) {
-        throw new Error("AI Photo Style is busy right now (free limit reached). Please try again in a minute.");
+        throw new Error("AI abhi busy hai (limit ho gayi hai). Ek minute baad phir try karo.");
       }
-      if (res.status === 400 && /API key/i.test(text)) {
-        throw new Error("The Gemini API key looks invalid. Please check GEMINI_API_KEY.");
+      if (res.status === 402) {
+        throw new Error("AI credits khatam ho gaye hain. Kuch der baad phir try karo.");
       }
-      if (res.status === 403) {
-        throw new Error("The Gemini API key was rejected. Please check GEMINI_API_KEY in Google AI Studio.");
-      }
-      throw new Error(`AI Photo Style failed (${res.status}). ${text.slice(0, 160)}`);
+      throw new Error(`AI Photo Style fail ho gaya (${res.status}). ${text.slice(0, 160)}`);
     }
 
     const json = (await res.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ inlineData?: { data?: string; mimeType?: string }; text?: string }>;
-        };
-        finishReason?: string;
-      }>;
+      data?: Array<{ b64_json?: string }>;
     };
-
-    const parts = json.candidates?.[0]?.content?.parts ?? [];
-    const imagePart = parts.find((p) => p.inlineData?.data);
-    if (!imagePart?.inlineData?.data) {
-      // Gemini sometimes answers with only text (e.g. a safety refusal).
-      const textPart = parts.find((p) => p.text)?.text;
-      throw new Error(
-        textPart
-          ? `The AI could not convert this photo: ${textPart.slice(0, 160)}`
-          : "The AI returned no image. Try a different photo.",
-      );
+    const b64 = json.data?.[0]?.b64_json;
+    if (!b64) {
+      throw new Error("AI ne is photo ko convert nahi kiya. Dusri photo try karo.");
     }
-
-    return {
-      b64: imagePart.inlineData.data,
-      mimeType: imagePart.inlineData.mimeType || "image/png",
-    };
+    return { b64, mimeType: "image/png" };
   });

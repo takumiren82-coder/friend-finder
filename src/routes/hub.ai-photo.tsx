@@ -22,8 +22,9 @@ export const Route = createFileRoute("/hub/ai-photo")({
 });
 
 // AI Photo Style — turn a photo into a premium modern anime illustration.
-// The heavy lifting happens server-side in stylizeWithGemini (Gemini API,
-// key stays on the server). This page only picks/captures a photo, shrinks
+// The heavy lifting happens server-side in stylizeWithGemini (Lovable AI
+// Gateway, key auto-provisioned and stays on the server — zero user setup).
+// This page only picks/captures a photo, shrinks
 // it, shows before/after, and can save the result to the shared Gallery.
 
 const MAX_SIDE = 1024;
