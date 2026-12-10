@@ -798,3 +798,140 @@ ke topics / posts / photos / videos continuously live fetch hote rahein.
   Testing server (port 8787, /tmp/nealth-out stripped config) pe naya
   build sync + restart karke tunnel link pe serve verify kiya.
   Deploy NAHI, GitHub push NAHI.
+
+## Pass 10 — Watch Party picker: dead button fix (2026-12-10, user complaint "hara button dab hi nahi raha")
+
+User ki asli shikayat: Watch Party → Select Video screen pe neeche wala
+hara **"Add to Queue"** button dab hi nahi raha tha. Root cause:
+`disabled={!selected}` + `disabled:opacity-40` — video select kiye bina
+button browser-level pe dead tha, tap pe zero feedback. User ka rule:
+koi button dead nahi hoga — har tap pe ya action hoga ya saaf message.
+
+- **Add to Queue (src/routes/hub.watch.tsx, SelectVideo):**
+  `disabled` HATAYA. Button ab hamesha tappable hai. Video selected hai
+  → pehle jaisa onPicked (queue aage badhta hai). Kuch selected NAHI hai
+  → tap pe picker ke andar hi, button ke theek upar, ek saaf inline hint
+  box aata hai: "Pehle ek video chuno — upar YouTube, Private Gallery ya
+  Drive se ek video select karo, phir Add to Queue dabao." + toast
+  "Pehle ek video select karo". Video select hote hi hint khud hat jata
+  hai (useEffect on selected). Selected na ho to button halka dim
+  (opacity-60) dikhta hai, lekin dabta hai. Kuch delete nahi hua —
+  purana dim look rakha, bas dead behaviour gaya.
+- **Join button (hub, "Join with Room Code"):** wahi pattern tha —
+  `disabled={joinCode.trim().length < 4}`. Ab hamesha tappable: code
+  4+ characters → pehle jaisa enterRoom. Code chhota/khaali → inline
+  hint "Room code kam se kam 4 characters ka hota hai — poora code
+  likho, phir Join dabao." + toast. Typing shuru karte hi hint hat
+  jata hai.
+- **Drive "Use" + YouTube link "Use":** galat link pe pehle se error
+  message aata tha (rakha hai). Sahi link pe select chup-chaap hota
+  tha — ab toast bhi aata hai: "Video select ho gaya — neeche Add to
+  Queue dabao", taaki user ko pata chale tap kaam kar gaya. Gallery /
+  YouTube result items ke tap pe pehle se highlight + "Selected Video"
+  card dikhta hai — waisa hi rakha.
+- **Bottom bar layout/overlay:** Dono fixed bottom bars (Select Video
+  ki "Add to Queue" wali aur Room Created ki "Select Video" wali) pe
+  `z-40` lagaya (pehle koi z-index nahi tha — scroll content ke upar
+  pakka rehti hai) aur `pb-[max(1rem,env(safe-area-inset-bottom))]`
+  joda, taaki phone ke gesture/safe-area mein button ka neeche wala
+  hissa na dabe. Hint dikhne pe Select Video page ki bottom padding
+  pb-28 → pb-48 ho jati hai, taaki lambi bar content ko na dhake.
+  Note: draggable Panic Button (z-50, hub.tsx mein global) user jahan
+  chaahe wahan rakh sakta hai — wo kabhi is bar ke upar aa sakta hai,
+  lekin wo user ke haath mein draggable hai aur project rule se use
+  hatana mana hai; bar ka apna pura area ab safe-area ke andar hai.
+- **Verify:** file mein ab koi `disabled` attribute bacha hi nahi
+  (grep confirm). `npx tsc --noEmit` clean; `npm run build` passed.
+  Live deploy NAHI (user ke Cloudflare login pe atka hai — purani
+  sthiti). GitHub backup push is pass ke baad alag se record hoga.
+
+## Pass 11 — Single-click har jagah, Profile DP, ek hi fullscreen button (2026-12-10)
+
+User ke teen aur order: (1) Watch Party mein har tap single-click pe
+jawab de, kahin atke nahi; Drive pe 1–3 ghante ki movie bhi chale;
+Status/Story mein media lagane mein 3–4 click na lagein. (2) Profile
+page pe DP set karne ka option gayab tha. (3) Watch Party player mein
+screen bada karne wale ek jaise DO button the — ek hatana hai.
+
+### A) Single-click audit + fixes
+- **Lobby picker (hub.watch.tsx, SelectVideo):** Do-step flow (pehle
+  select, phir Add to Queue) rakha hai, lekin ab har step pe turant
+  visible feedback: video select hote hi "Selected Video" card
+  scrollIntoView se screen pe aa jata hai aur Add to Queue full
+  opacity ho jata hai. Room ke andar wala SearchSheet picker pehle se
+  hi true single-click tha (item tap = seedha play) — verify kiya,
+  koi badlaav nahi chahiye tha.
+- **Drive (lambi movie):** Audit — DrivePlayer pehle stream
+  (range requests, file Drive pe rehti hai, 25 MB wali Private
+  Gallery limit Drive pe NAHI lagti), stream block/12s timeout pe
+  preview-embed fallback, error pe bhi embed. 1–3 ghante ki movie
+  isi route pe chalti hai; koi loading state aisi nahi jo hamesha
+  atki rahe (12s fallback timer guarantee). Koi badlaav nahi chahiye
+  tha. Note: embed mode mein sync approximate hai (player ke neeche
+  note maujood hai).
+- **Status media pick — ASLI bug mila (components/status/
+  CreateStatus.tsx + routes/hub.status.tsx):** Status tab ke menu
+  mein Camera/Gallery/Video dabane pe sirf CreateStatus ka chooser
+  khulta tha, aur user ko WAHI tile andar dobara dabana padta tha —
+  isiliye file lagne mein 3–4 click lagte the. Fix: menu ab intent
+  bhejta hai (`CreateStatusIntent`: camera/gallery/video/text) aur
+  CreateStatus khulte hi wahi file picker khud khol deta hai — menu
+  mein ek tap = picker open. "Create Text Status" bhi seedha text
+  editor kholta hai (uska canvas-placeholder logic `startTextStatus()`
+  mein nikala, tile aur intent dono wahi use karte hain). Voice /
+  Extract Audio abhi placeholder hain, wo chooser pe hi jate hain.
+  Doosra bug: chaaron file inputs ka value reset nahi hota tha —
+  wapas aake WAHI file dobara chunne pe change event hi nahi aata
+  tha, tap mara hua lagta tha. Ab har onChange ke baad
+  `e.target.value = ""` hota hai.
+- **Story/Create (hub.create.tsx):** Audit — pehle se sahi tha:
+  ek hi hidden input, button se seedha picker, value reset maujood,
+  file turant attach. Koi badlaav nahi.
+
+### B) Profile page pe DP set option (components/ProfileView.tsx)
+- Shikayat sahi thi: Profile page ke bade avatar pe koi tap wiring
+  hi nahi thi; DP sirf chat/status side se badalti thi.
+- Fix (sirf `isMine` pe): bade avatar (104px) ke gird button laga —
+  tap pe wahi `AvatarPicker` (gallery + camera + crop) khulta hai jo
+  chat side use karta hai. Save ka rasta bhi bilkul wahi hai:
+  `uploadDp → cacheDp → broadcastDp` (lib/dp.ts) — save hote hi DP
+  profile pe turant dikhta hai (displayProfile.avatar override) aur
+  Remove ka option bhi picker mein hai. Avatar ke neeche-daahine
+  camera badge joda taaki tappable hona dikhe.
+- RELOCATION note: online wala hara dot pehle avatar ke
+  bottom-right pe tha; camera badge ke liye jagah banane ko use
+  bottom-LEFT kar diya hai.
+- Doosre users ki profile (hub.user.$handle.tsx) pe koi edit option
+  nahi aaya — wahan isMine false rehta hai (apni khud ki profile
+  handle se khule tab hi isMine true hota hai, jo sahi hai).
+
+### D) Watch Party player — ek hi fullscreen button (hub.watch_.$code.tsx)
+- User ka order: "screen bada karne wale ek jaise do button ho to
+  use hata dena." Do Maximize2 the: room header mein ek (~line 818)
+  aur player ke bottom-right overlay mein ek toggle.
+- **Header wala button HIDE kiya** (hide-don't-delete — code
+  `false &&` ke andar comment ke saath maujood hai). Kyun ye wala:
+  rakha gaya button YouTube-style wala hai jo player ke
+  bottom-right rehta hai aur fullscreen se bahar aane ka Minimize2
+  bhi wahi banta hai; header wala sirf enter kar sakta tha, exit
+  nahi, aur wo bhi sirf header dikhne pe.
+- **Rakhe gaye toggle ko overlay se bahar nikala:** pehle ye
+  auto-hide controls overlay ke andar `disabled={!showCtl}` ke
+  saath tha — controls chhupte hi button dead/invisible, pehla tap
+  sirf controls jagata tha. Ab button overlay ke bahar, hamesha
+  dikhne wala hai — pehle tap pe hi jawab. Progress bar ki row ko
+  `pr-14` diya taaki duration text button ke neeche na aaye.
+- **Behaviour verify (code trace):** tap → `enterFs()`:
+  theater mode + `requestFullscreen` + `screen.orientation.lock
+  ("landscape")` — video badi screen pe. Dobara tap / system exit →
+  `exitFs()`: orientation unlock + fullscreen exit + theater off;
+  `fullscreenchange` listener state sync rakhta hai. Player element
+  remount nahi hota (sirf class badalti hai), isliye exit pe video
+  rukta/reset nahi hota; neeche chat normal page scroll mein wapas
+  aa jati hai — YouTube jaisa hi flow.
+
+### Verify
+- `npx tsc --noEmit` clean; `npm run build` passed (is entry ke
+  baad ke final run ka result push record ke saath).
+- Kuch delete nahi hua: header fullscreen button sirf hide hai,
+  Status chooser tiles fallback ke roop mein maujood hain.

@@ -5,6 +5,7 @@ import {
   Ban,
   Bell,
   Bookmark,
+  Camera,
   Check,
   Clock,
   Copy,
@@ -48,7 +49,9 @@ import {
   type SocialProfile,
 } from "@/lib/social";
 import { getStoredPreset } from "@/lib/chat-theme";
-import { getMyName } from "@/lib/identity";
+import { getMyId, getMyName, getRoom } from "@/lib/identity";
+import { AvatarPicker } from "@/components/AvatarPicker";
+import { broadcastDp, cacheDp, readCachedDp, uploadDp } from "@/lib/dp";
 import {
   ACHIEVEMENTS,
   COVERS,
@@ -640,6 +643,29 @@ export function ProfileView({
   const [xpState] = useLocalState<XpState>("nealth_xp_v1", EMPTY_XP);
   const [editOpen, setEditOpen] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
+  // Pass 11 — apni DP (profile photo): chat side wala hi AvatarPicker +
+  // dp.ts save path, ab Profile page ke bade avatar se bhi. Sirf isMine.
+  const [dpOpen, setDpOpen] = useState(false);
+  const [myDp, setMyDp] = useState("");
+  useEffect(() => {
+    if (!isMine) return;
+    setMyDp(readCachedDp(getRoom(), getMyId()));
+  }, [isMine]);
+  const saveDp = async (file: File) => {
+    const room = getRoom();
+    const url = await uploadDp(room, getMyId(), file);
+    setMyDp(url);
+    cacheDp(room, getMyId(), url);
+    await broadcastDp(room, getMyId(), url);
+    showToast("Profile photo update ho gaya");
+  };
+  const removeDp = async () => {
+    const room = getRoom();
+    setMyDp("");
+    cacheDp(room, getMyId(), "");
+    await broadcastDp(room, getMyId(), "");
+    showToast("Profile photo hata diya");
+  };
   const [editName, setEditName] = useState("");
   const [editBio, setEditBio] = useState("");
   const [editLink, setEditLink] = useState("");
@@ -650,7 +676,12 @@ export function ProfileView({
 
   const displayName = isMine && profExtras.nameOverride ? profExtras.nameOverride : profile.name;
   const displayBio = isMine && profExtras.bioOverride ? profExtras.bioOverride : profile.bio;
-  const displayProfile: SocialProfile = { ...profile, name: displayName, bio: displayBio };
+  const displayProfile: SocialProfile = {
+    ...profile,
+    name: displayName,
+    bio: displayBio,
+    avatar: isMine && myDp ? myDp : profile.avatar,
+  };
   const cover = isMine ? COVERS.find((c) => c.id === profExtras.coverId) : undefined;
   const profileLink = isMine ? profExtras.link : "";
 
@@ -854,8 +885,22 @@ export function ProfileView({
         {/* Identity block */}
         <section className={`screen-in flex items-start gap-4 ${isMine && cover && cover.id !== "none" ? "-mt-10 px-2" : "mt-6"}`}>
           <span className="relative shrink-0">
-            <Avatar profile={displayProfile} size={104} ring />
-            <span className="absolute bottom-1.5 right-1.5 h-5 w-5 rounded-full border-[3px] border-[var(--background)] bg-[#2ecc71]" />
+            {isMine ? (
+              <button
+                type="button"
+                onClick={() => setDpOpen(true)}
+                aria-label="Profile photo badlo"
+                className="press relative block rounded-full"
+              >
+                <Avatar profile={displayProfile} size={104} ring />
+                <span className="absolute bottom-0.5 right-0.5 flex h-8 w-8 items-center justify-center rounded-full border-[3px] border-[var(--background)] bg-primary text-white">
+                  <Camera className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            ) : (
+              <Avatar profile={displayProfile} size={104} ring />
+            )}
+            <span className="absolute bottom-1.5 left-1.5 h-5 w-5 rounded-full border-[3px] border-[var(--background)] bg-[#2ecc71]" />
           </span>
           <div className="min-w-0 flex-1 pt-1.5">
             <div className="flex items-center gap-2">
@@ -1358,6 +1403,15 @@ export function ProfileView({
             </p>
           </div>
         </Sheet>
+      )}
+
+      {dpOpen && isMine && (
+        <AvatarPicker
+          currentUrl={myDp || null}
+          onClose={() => setDpOpen(false)}
+          onSave={saveDp}
+          onDelete={myDp ? removeDp : undefined}
+        />
       )}
 
       {editOpen && isMine && (

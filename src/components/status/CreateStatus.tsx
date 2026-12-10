@@ -80,6 +80,11 @@ function base64ToBlob(b64: string, mime: string): Blob {
 
 type Step = "chooser" | "camera" | "enhance" | "processing" | "edit" | "uploading" | "done";
 
+// Pass 11 — Status menu se aane wala seedha intent: user ne menu mein
+// Camera/Gallery/Video/Text jo chuna, wahi action yahan khulte hi ho —
+// beech mein doosra chooser dobara wahi tile nahi dabwata.
+export type CreateStatusIntent = "camera" | "gallery" | "video" | "text";
+
 interface Picked {
   file: File;
   url: string;
@@ -93,6 +98,7 @@ export function CreateStatus({
   settings,
   onClose,
   onPosted,
+  initialIntent,
 }: {
   room: string;
   myId: string;
@@ -100,6 +106,7 @@ export function CreateStatus({
   settings: StatusSettings;
   onClose: () => void;
   onPosted: () => void;
+  initialIntent?: CreateStatusIntent | null;
 }) {
   const [step, setStep] = useState<Step>("chooser");
   const [item, setItem] = useState<Picked | null>(null);
@@ -140,6 +147,54 @@ export function CreateStatus({
     if (isVideo) setStep("edit");
     else setStep("enhance");
   };
+
+  // Text Status ka starter — chooser tile aur menu-intent dono yahi
+  // use karte hain (ek hi logic, do jagah copy nahi).
+  const startTextStatus = () => {
+    setCaption("");
+    setEditTool("text");
+    // create a solid-color placeholder image so text status can be posted
+    const c = document.createElement("canvas");
+    c.width = 720;
+    c.height = 1280;
+    const ctx = c.getContext("2d");
+    if (ctx) {
+      const g = ctx.createLinearGradient(0, 0, 720, 1280);
+      g.addColorStop(0, "#1a0407");
+      g.addColorStop(1, "#050506");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 720, 1280);
+    }
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const f = new File([blob], "text.jpg", { type: "image/jpeg" });
+      setItem({ file: f, url: URL.createObjectURL(f), isVideo: false });
+      setStep("edit");
+    }, "image/jpeg");
+  };
+
+  // Pass 11 — menu se intent aaya ho to khulte hi wahi action: file
+  // picker pehle hi tap pe khul jata hai, user ko chooser mein dobara
+  // wahi tile nahi dabana padta. Picker kisi wajah se na khule to
+  // chooser neeche maujood hai — koi regression nahi.
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenedRef.current || !initialIntent) return;
+    autoOpenedRef.current = true;
+    if (initialIntent === "text") {
+      startTextStatus();
+      return;
+    }
+    const ref =
+      initialIntent === "camera"
+        ? cameraRef
+        : initialIntent === "video"
+          ? videoRef
+          : galleryRef;
+    const t = setTimeout(() => ref.current?.click(), 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---------- ENHANCE (AI anime processing via Lovable AI Gateway) ----------
   const runStylize = useServerFn(stylizeAnime);
@@ -297,28 +352,7 @@ export function CreateStatus({
               <Tile
                 icon={<TypeIcon className="h-6 w-6" />}
                 label="Text Status"
-                onClick={() => {
-                  setCaption("");
-                  setEditTool("text");
-                  // create a solid-color placeholder image so text status can be posted
-                  const c = document.createElement("canvas");
-                  c.width = 720;
-                  c.height = 1280;
-                  const ctx = c.getContext("2d");
-                  if (ctx) {
-                    const g = ctx.createLinearGradient(0, 0, 720, 1280);
-                    g.addColorStop(0, "#1a0407");
-                    g.addColorStop(1, "#050506");
-                    ctx.fillStyle = g;
-                    ctx.fillRect(0, 0, 720, 1280);
-                  }
-                  c.toBlob((blob) => {
-                    if (!blob) return;
-                    const f = new File([blob], "text.jpg", { type: "image/jpeg" });
-                    setItem({ file: f, url: URL.createObjectURL(f), isVideo: false });
-                    setStep("edit");
-                  }, "image/jpeg");
-                }}
+                onClick={startTextStatus}
               />
               <Tile icon={<Mic className="h-6 w-6" />} label="Voice Status" onClick={() => alert("Voice status: coming soon")} />
             </TileGrid>
@@ -330,10 +364,10 @@ export function CreateStatus({
           </div>
         </div>
 
-        <input ref={galleryRef} type="file" accept="image/*" hidden onChange={(e) => pick(e.target.files)} />
-        <input ref={videoRef} type="file" accept="video/*" hidden onChange={(e) => pick(e.target.files, true)} />
-        <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => pick(e.target.files)} />
-        <input ref={livePhotoRef} type="file" accept="image/*" capture="user" hidden onChange={(e) => pick(e.target.files)} />
+        <input ref={galleryRef} type="file" accept="image/*" hidden onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
+        <input ref={videoRef} type="file" accept="video/*" hidden onChange={(e) => { pick(e.target.files, true); e.target.value = ""; }} />
+        <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
+        <input ref={livePhotoRef} type="file" accept="image/*" capture="user" hidden onChange={(e) => { pick(e.target.files); e.target.value = ""; }} />
       </div>
     );
   }

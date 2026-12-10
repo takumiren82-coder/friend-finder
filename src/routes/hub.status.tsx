@@ -45,7 +45,7 @@ import {
   type StatusMeta,
   type StatusSettings,
 } from "@/lib/status-meta";
-import { CreateStatus, filterCss } from "@/components/status/CreateStatus";
+import { CreateStatus, filterCss, type CreateStatusIntent } from "@/components/status/CreateStatus";
 import { StatusSettingsSheet, type Contact } from "@/components/status/StatusSettings";
 import { ViewersLikes, type ViewerRow } from "@/components/status/ViewersLikes";
 
@@ -106,6 +106,7 @@ function StatusPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createFlow, setCreateFlow] = useState(false);
+  const [createIntent, setCreateIntent] = useState<CreateStatusIntent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [myDp, setMyDp] = useState("");
   const [partnerDp, setPartnerDp] = useState("");
@@ -551,7 +552,8 @@ function StatusPage() {
       {createOpen && (
         <CreateStatusMenu
           onClose={() => setCreateOpen(false)}
-          onPick={() => {
+          onPick={(intent) => {
+            setCreateIntent(intent);
             setCreateOpen(false);
             setCreateFlow(true);
           }}
@@ -570,6 +572,7 @@ function StatusPage() {
           settings={settings}
           onClose={() => setCreateFlow(false)}
           onPosted={load}
+          initialIntent={createIntent}
         />
       )}
 
@@ -601,7 +604,7 @@ function CreateStatusMenu({
   onSettings,
 }: {
   onClose: () => void;
-  onPick: () => void;
+  onPick: (intent: CreateStatusIntent | null) => void;
   onSettings: () => void;
 }) {
   return (
@@ -615,14 +618,16 @@ function CreateStatusMenu({
       </header>
 
       <div className="grid grid-cols-3 gap-3 px-4">
-        {[
-          { label: "Camera", Icon: Camera },
-          { label: "Gallery", Icon: ImageIcon },
-          { label: "Video", Icon: VideoIcon },
-        ].map(({ label, Icon }) => (
+        {(
+          [
+            { label: "Camera", Icon: Camera, intent: "camera" },
+            { label: "Gallery", Icon: ImageIcon, intent: "gallery" },
+            { label: "Video", Icon: VideoIcon, intent: "video" },
+          ] as const
+        ).map(({ label, Icon, intent }) => (
           <button
             key={label}
-            onClick={onPick}
+            onClick={() => onPick(intent)}
             className="press flex flex-col items-center gap-2.5 rounded-3xl border border-white/[0.07] bg-white/[0.04] py-5 text-xs font-medium text-foreground backdrop-blur-xl"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -635,14 +640,16 @@ function CreateStatusMenu({
 
       <p className="px-5 pb-2 pt-7 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Quick Actions</p>
       <div className="mx-4 overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.04] backdrop-blur-xl">
-        {[
-          { label: "Create Text Status", Icon: TypeIcon },
-          { label: "Voice Status", Icon: Mic },
-          { label: "Extract Audio (From Video)", Icon: Music },
-        ].map(({ label, Icon }) => (
+        {(
+          [
+            { label: "Create Text Status", Icon: TypeIcon, intent: "text" },
+            { label: "Voice Status", Icon: Mic, intent: null },
+            { label: "Extract Audio (From Video)", Icon: Music, intent: null },
+          ] as const
+        ).map(({ label, Icon, intent }) => (
           <button
             key={label}
-            onClick={onPick}
+            onClick={() => onPick(intent)}
             className="press flex w-full items-center gap-3 border-b border-white/[0.06] px-4 py-3.5 text-left text-sm text-foreground last:border-b-0"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">

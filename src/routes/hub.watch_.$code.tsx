@@ -814,9 +814,16 @@ function WatchRoom() {
             <p className="truncate font-heading text-[15.5px] font-semibold">{settings.name} 🍿</p>
             <p className="text-[11.5px] text-neutral-500">{members.length || 1} members</p>
           </div>
-          <button onClick={() => void enterFs()} className="text-neutral-300">
-            <Maximize2 className="h-[18px] w-[18px]" />
-          </button>
+          {/* Pass 11 — header wala Maximize2 fullscreen button HIDDEN
+              (hide-don't-delete): player ke bottom-right wala YouTube-style
+              toggle hi ekmatra fullscreen button hai — user ka order tha
+              ek jaise do button nahi rahenge.
+          {false && (
+            <button onClick={() => void enterFs()} className="text-neutral-300">
+              <Maximize2 className="h-[18px] w-[18px]" />
+            </button>
+          )}
+          */}
           <button onClick={() => setHostPanel(true)} className="text-neutral-300">
             <Settings className="h-[18px] w-[18px]" />
           </button>
@@ -943,20 +950,14 @@ function WatchRoom() {
                 </button>
               </div>
 
-              <button
-                onClick={() => void (theater ? exitFs() : enterFs())}
-                disabled={!showCtl}
-                className="pointer-events-auto absolute bottom-2 right-2 rounded-full bg-black/60 p-2 text-white"
-              >
-                {theater ? (
-                  <Minimize2 className="h-[18px] w-[18px]" />
-                ) : (
-                  <Maximize2 className="h-[18px] w-[18px]" />
-                )}
-              </button>
+              {/* Pass 11 — fullscreen toggle yahan se hata ke overlay ke
+                  BAHAR, hamesha-dikhne wale button ke roop mein neeche
+                  rakha hai (isi block ke baad). Pehle ye auto-hide overlay
+                  ke andar `disabled={!showCtl}` ke saath tha — controls
+                  chhupte hi pehla tap bekaar jata tha. */}
 
               {/* our single play line — YouTube's own bar is disabled */}
-              <div className="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2.5 pt-6">
+              <div className="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-black/85 to-transparent pb-2.5 pl-3 pr-14 pt-6">
                 <span className="w-11 text-right text-[10.5px] tabular-nums text-neutral-300">
                   {fmtTime(cur)}
                 </span>
@@ -982,6 +983,25 @@ function WatchRoom() {
                 </span>
               </div>
             </div>
+          )}
+
+          {/* Pass 11 — EK hi fullscreen button (YouTube-style, player ke
+              bottom-right). Auto-hide overlay ke BAHAR hai: hamesha
+              dikhta hai, pehle hi tap pe jawab deta hai. Tap → fullscreen
+              + landscape lock; dobara tap → normal view, video chalta
+              rehta hai, neeche chat scroll hoti rehti hai. */}
+          {video && !needsTap && (
+            <button
+              onClick={() => void (theater ? exitFs() : enterFs())}
+              aria-label={theater ? "Exit fullscreen" : "Fullscreen"}
+              className="press absolute bottom-2 right-2 z-10 rounded-full bg-black/60 p-2 text-white"
+            >
+              {theater ? (
+                <Minimize2 className="h-[18px] w-[18px]" />
+              ) : (
+                <Maximize2 className="h-[18px] w-[18px]" />
+              )}
+            </button>
           )}
 
           {ytError !== null && video && videoKind(video) === "youtube" && (

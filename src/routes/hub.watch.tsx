@@ -79,6 +79,7 @@ function WatchTogether() {
   const [code, setCode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [joinOpen, setJoinOpen] = useState(false);
+  const [joinHint, setJoinHint] = useState("");
   const [video, setVideo] = useState<WatchVideo | null>(null);
   const [recent, setRecent] = useState<RecentRoom[]>([]);
   // Pass 3: room-name search + favourite rooms on the hub step.
@@ -228,21 +229,37 @@ function WatchTogether() {
           Join with Room Code
         </button>
         {joinOpen && (
-          <div className={`${card} flex items-center gap-2 p-2`}>
-            <input
-              autoFocus
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder="ROOM-1234"
-              className="flex-1 bg-transparent px-3 py-2.5 text-[15px] tracking-widest outline-none placeholder:text-neutral-600"
-            />
-            <button
-              disabled={joinCode.trim().length < 4}
-              onClick={() => enterRoom(joinCode.trim(), false, null, { ...settings, name: joinCode.trim() })}
-              className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"
-            >
-              Join
-            </button>
+          <div>
+            <div className={`${card} flex items-center gap-2 p-2`}>
+              <input
+                autoFocus
+                value={joinCode}
+                onChange={(e) => {
+                  setJoinCode(e.target.value.toUpperCase());
+                  setJoinHint("");
+                }}
+                placeholder="ROOM-1234"
+                className="flex-1 bg-transparent px-3 py-2.5 text-[15px] tracking-widest outline-none placeholder:text-neutral-600"
+              />
+              <button
+                onClick={() => {
+                  const code = joinCode.trim();
+                  if (code.length < 4) {
+                    setJoinHint("Room code kam se kam 4 characters ka hota hai — poora code likho, phir Join dabao.");
+                    showToast("Room code chhota hai — kam se kam 4 characters chahiye");
+                    return;
+                  }
+                  setJoinHint("");
+                  enterRoom(code, false, null, { ...settings, name: code });
+                }}
+                className={`rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white ${
+                  joinCode.trim().length < 4 ? "opacity-60" : ""
+                }`}
+              >
+                Join
+              </button>
+            </div>
+            {joinHint && <p className="mt-2 px-1 text-[12px] leading-snug text-primary">{joinHint}</p>}
           </div>
         )}
       </div>
@@ -567,7 +584,7 @@ function InviteFriends({ code, onBack, onNext }: { code: string; onBack: () => v
           ))}
         </div>
       </div>
-      <div className="fixed inset-x-0 bottom-0 border-t border-white/5 bg-[#050304]/95 p-4 backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/5 bg-[#050304]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur">
         <button className={btnPrimary} onClick={onNext}>
           Select Video
         </button>
@@ -593,6 +610,21 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
   const [gError, setGError] = useState<string | null>(null);
   const [driveLink, setDriveLink] = useState("");
   const [driveErr, setDriveErr] = useState("");
+  const [queueHint, setQueueHint] = useState("");
+
+  // Jaise hi koi video select ho, purana "pehle video chuno" hint hata do
+  // aur Selected Video card ko screen pe lao — tap ka feedback turant
+  // dikhe, user ko lage nahi ki tap bekaar gaya.
+  const selectedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!selected) return;
+    setQueueHint("");
+    const t = setTimeout(
+      () => selectedRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+      60,
+    );
+    return () => clearTimeout(t);
+  }, [selected]);
 
   // Load the room's Private Gallery videos the first time the tab opens.
   useEffect(() => {
@@ -642,6 +674,7 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
       channel: "Google Drive",
       thumb: driveThumbUrl(fid),
     });
+    showToast("Drive video select ho gaya — neeche Add to Queue dabao");
   };
 
   const run = useCallback(
@@ -705,10 +738,13 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
         thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
       },
     );
+    showToast("Video select ho gaya — neeche Add to Queue dabao");
   };
 
   return (
-    <div className="min-h-screen bg-[#050304] pb-28 text-neutral-100">
+    <div
+      className={`min-h-screen bg-[#050304] text-neutral-100 ${queueHint ? "pb-48" : "pb-28"}`}
+    >
       <StepHeader title="Select Video" onBack={onBack} />
       <div className="px-5 pt-4">
         {/* source tabs: YouTube search vs the room's Private Gallery vs Drive */}
@@ -893,7 +929,7 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
         )}
 
         {selected && (
-          <div className="mt-6">
+          <div className="mt-6" ref={selectedRef}>
             <p className="mb-2 text-[13px] font-semibold text-neutral-300">Selected Video</p>
             <div className={`${card} flex items-center gap-3 p-2.5`}>
               {selected.kind === "gallery" && selected.url ? (
@@ -923,11 +959,25 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
         )}
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 border-t border-white/5 bg-[#050304]/95 p-4 backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-white/5 bg-[#050304]/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur">
+        {queueHint && (
+          <p className="mb-2.5 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2.5 text-[12.5px] leading-snug text-neutral-100">
+            {queueHint}
+          </p>
+        )}
         <button
-          disabled={!selected}
-          className={`${btnPrimary} disabled:opacity-40`}
-          onClick={() => selected && onPicked(selected)}
+          className={`${btnPrimary} ${selected ? "" : "opacity-60"}`}
+          onClick={() => {
+            if (selected) {
+              setQueueHint("");
+              onPicked(selected);
+              return;
+            }
+            setQueueHint(
+              "Pehle ek video chuno — upar YouTube, Private Gallery ya Drive se ek video select karo, phir Add to Queue dabao.",
+            );
+            showToast("Pehle ek video select karo");
+          }}
         >
           Add to Queue
         </button>
