@@ -1103,3 +1103,41 @@ screen bada karne wale ek jaise DO button the — ek hatana hai.
   heartbeat sab pehle ke hi code paths pe hain.
 - Kuch delete nahi hua: Drive tab dono pickers mein sirf hide hai
   (code maujood), baaki sab additions hain.
+
+## Gate popup robustness + fresh temp deploy (2026-12-10 ~15:55 IST)
+- Friend reported second-password popup never appears. Hash logic verified
+  correct (SHA-256 test vectors + wrong-code = false). Likely causes fixed:
+  phone keyboard autocapitalize/autocorrect silently mangling the code
+  (inputs now autoCapitalize=none/autoCorrect=off; verify also accepts the
+  lowercased code), auto-check threshold length<3 skipping short codes
+  (now >=1), and crypto.subtle rejection / stuck checking flag wedging the
+  gate (try/catch + pure-TS fallback + finally reset). Wrong code still
+  shows nothing.
+- Latest code (Pass 12 + this gate fix) deployed to fresh temp link
+  https://takumiren82-coder-friend-finder.versed-elephant.workers.dev
+  (wrangler --temporary; fresh D1/KV, empty DB; redeploy inherited same
+  DB/KV). Verified HTTP 200 on /, /hub, /hub/watch; Pass 12 + gate-fix
+  markers present in served assets.
+- APK v1.4 (versionCode 5, same nealth key) wraps versed-elephant link.
+
+## Message sync speed fix (2026-12-10 ~16:30 IST)
+- Shikayat: message sync mein bahut time. Measured live: har Worker+D1
+  request 0.4–1.9 s; poll cycle 3 SEQUENTIAL requests (rt/poll → new rows
+  → updated rows) = message dikhne mein 1.1–1.5 s poll start ke baad
+  (+900 ms tak tick wait, overlapping polls pile-up), full cycle 2.1–2.5 s.
+  Cold isolate pe ensureSchema ke 13 sequential DDL se pehli request
+  76 s tak atki dekhi gayi.
+- Fixes: poll cycle ki saari requests parallel; self-scheduling loop
+  (message channels: cycle ke 300 ms baad dobara poll; baaki 700 ms);
+  visibilitychange pe turant poll; optimistic message dedupe (duplicate
+  bubble gaya); chat reconcile latest-300 merge-by-id (poori history
+  har 5 s nahi); server rt/poll parallel D1 queries; ensureSchema ek
+  batch (3 round trips); messages(room_code, updated_at) index; insert
+  select-back skip jab row wapas nahi chahiye; rt-poll/db-query rate
+  limit 900 → 1800/min/IP.
+- After (same link, simulated cycle): full parallel cycle 0.69–0.86 s;
+  worst-case delivery ~300 ms wait + ~0.8 s. Typecheck + build pass,
+  same versed-elephant URL pe redeploy (DB/KV inherited, data reset
+  nahi), /, /hub, /hub/watch HTTP 200, broadcast send/poll verified.
+  APK v1.4 wahi chalega — URL nahi badla.
+- GitHub push: commit 8669f80 (5 files), read-back verify.
