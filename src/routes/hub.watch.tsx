@@ -13,14 +13,18 @@ import {
   Search,
   Send,
   Share2,
+  Star,
   Users,
 } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { searchYouTube, youtubeMeta } from "@/lib/youtube.functions";
 import {
   DEFAULT_SETTINGS,
+  driveStreamUrl,
+  driveThumbUrl,
   genRoomCode,
   markHost,
+  parseDriveId,
   parseYouTubeId,
   readRecent,
   saveRecent,
@@ -28,7 +32,16 @@ import {
   type RoomSettings,
   type WatchVideo,
 } from "@/lib/watch";
-import { getMyName } from "@/lib/identity";
+import { getMyId, getMyName, getRoom } from "@/lib/identity";
+import { useLocalState } from "@/lib/extras-store";
+import { showToast } from "@/lib/toast";
+import {
+  galleryVideos,
+  listGalleryItems,
+  pillDate,
+  titleOf,
+  type GItem,
+} from "@/lib/gallery";
 
 export const Route = createFileRoute("/hub/watch")({
   component: WatchTogether,
@@ -68,8 +81,30 @@ function WatchTogether() {
   const [joinOpen, setJoinOpen] = useState(false);
   const [video, setVideo] = useState<WatchVideo | null>(null);
   const [recent, setRecent] = useState<RecentRoom[]>([]);
+  // Pass 3: room-name search + favourite rooms on the hub step.
+  const [roomQuery, setRoomQuery] = useState("");
+  const [favRooms, setFavRooms] = useLocalState<string[]>("nealth_fav_rooms", []);
+  const [favOnly, setFavOnly] = useState(false);
 
   useEffect(() => setRecent(readRecent()), []);
+
+  const toggleFavRoom = (code: string) => {
+    setFavRooms((p) =>
+      p.includes(code) ? p.filter((c) => c !== code) : [...p, code],
+    );
+  };
+
+  const roomNeedle = roomQuery.trim().toLowerCase();
+  const shownRecent = recent.filter((r) => {
+    if (favOnly && !favRooms.includes(r.code)) return false;
+    if (!roomNeedle) return true;
+    return (
+      r.name.toLowerCase().includes(roomNeedle) ||
+      r.code.toLowerCase().includes(roomNeedle) ||
+      (r.video?.title ?? "").toLowerCase().includes(roomNeedle)
+    );
+  });
+  const favRecent = shownRecent.filter((r) => favRooms.includes(r.code));
 
   const enterRoom = useCallback(
     (roomCode: string, host: boolean, vid?: WatchVideo | null, s?: RoomSettings) => {
@@ -86,6 +121,50 @@ function WatchTogether() {
     },
     [navigate, settings],
   );
+
+  const roomCard = (r: RecentRoom) => {
+    const fav = favRooms.includes(r.code);
+    return (
+      <div
+        key={r.code}
+        onClick={() => enterRoom(r.code, r.host, r.video, r.settings)}
+        className={`${card} flex w-full cursor-pointer items-center gap-3 p-3 text-left`}
+      >
+        <div className="h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-neutral-900">
+          {r.video?.thumb ? (
+            <img src={r.video.thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
+          ) : r.video?.kind === "gallery" && r.video.url ? (
+            <video
+              src={r.video.url}
+              muted
+              playsInline
+              preload="metadata"
+              className="h-full w-full object-cover"
+            />
+          ) : null}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[14px] font-semibold">{r.name}</p>
+          <p className="truncate text-[11.5px] text-neutral-500">
+            {r.code} · {r.video?.title ?? "No video yet"}
+          </p>
+        </div>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleFavRoom(r.code);
+          }}
+          aria-label={fav ? "Remove from favourites" : "Add to favourites"}
+          className="press flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/5"
+        >
+          <Star className={`h-4 w-4 ${fav ? "fill-[var(--gold)] text-[var(--gold)]" : "text-neutral-400"}`} />
+        </button>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+          <Play className="h-4 w-4 fill-current" />
+        </span>
+      </div>
+    );
+  };
 
   if (step === "create")
     return <CreateRoom settings={settings} setSettings={setSettings} onBack={() => setStep("hub")} onCreate={() => { setCode(genRoomCode(settings.name)); setStep("created"); }} />;
@@ -170,31 +249,44 @@ function WatchTogether() {
 
       {recent.length > 0 && (
         <section className="mt-8 px-5">
-          <h2 className="mb-3 text-[13px] font-semibold text-neutral-400">Your Recent Rooms</h2>
-          <div className="space-y-2.5">
-            {recent.map((r) => (
+          {/* Room search + favourites filter */}
+          <div className={`${card} flex items-center gap-2 px-3.5 py-2.5`}>
+            <Search className="h-4 w-4 shrink-0 text-neutral-500" />
+            <input
+              value={roomQuery}
+              onChange={(e) => setRoomQuery(e.target.value)}
+              placeholder="Search rooms by name…"
+              className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-600"
+            />
+            {favRooms.length > 0 && (
               <button
-                key={r.code}
-                onClick={() => enterRoom(r.code, r.host, r.video, r.settings)}
-                className={`${card} flex w-full items-center gap-3 p-3 text-left`}
+                onClick={() => setFavOnly((v) => !v)}
+                className={`press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  favOnly ? "bg-[var(--gold)] text-black" : "bg-white/5 text-neutral-300"
+                }`}
               >
-                <div className="h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-neutral-900">
-                  {r.video?.thumb && (
-                    <img src={r.video.thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[14px] font-semibold">{r.name}</p>
-                  <p className="truncate text-[11.5px] text-neutral-500">
-                    {r.code} · {r.video?.title ?? "No video yet"}
-                  </p>
-                </div>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-primary">
-                  <Play className="h-4 w-4 fill-current" />
-                </span>
+                <Star className={`h-3 w-3 ${favOnly ? "fill-black" : ""}`} /> Favourites
               </button>
-            ))}
+            )}
           </div>
+
+          {favRecent.length > 0 && !favOnly && (
+            <>
+              <h2 className="mb-3 mt-6 text-[13px] font-semibold text-neutral-400">
+                ⭐ Favourite Rooms
+              </h2>
+              <div className="space-y-2.5">{favRecent.map(roomCard)}</div>
+            </>
+          )}
+
+          <h2 className="mb-3 mt-6 text-[13px] font-semibold text-neutral-400">Your Recent Rooms</h2>
+          {shownRecent.length === 0 ? (
+            <p className="py-4 text-center text-[13px] text-neutral-500">
+              No rooms match “{roomQuery}”.
+            </p>
+          ) : (
+            <div className="space-y-2.5">{shownRecent.map(roomCard)}</div>
+          )}
         </section>
       )}
 
@@ -240,10 +332,37 @@ function CreateRoom({
 }) {
   const set = <K extends keyof RoomSettings>(k: K, v: RoomSettings[K]) =>
     setSettings({ ...settings, [k]: v });
+
+  // One-tap templates prefill the room name + sensible defaults.
+  const TEMPLATES: { label: string; patch: Partial<RoomSettings> }[] = [
+    { label: "Movie Night 🎬", patch: { name: "Movie Night 🍿", privacy: "private", maxMembers: 12, voiceChat: true, textChat: true, hostOnlyPlay: true } },
+    { label: "Music Jam 🎵", patch: { name: "Music Jam 🎵", privacy: "public", maxMembers: 20, voiceChat: true, textChat: true, hostOnlyPlay: false } },
+    { label: "Sports Live ⚽", patch: { name: "Sports Live ⚽", privacy: "public", maxMembers: 20, voiceChat: true, textChat: true, hostOnlyPlay: true } },
+    { label: "Anime Club 🌸", patch: { name: "Anime Club 🌸", privacy: "private", maxMembers: 8, voiceChat: true, textChat: true, hostOnlyPlay: false } },
+    { label: "Study Together 📚", patch: { name: "Study Together 📚", privacy: "private", maxMembers: 6, voiceChat: false, textChat: true, hostOnlyPlay: true } },
+  ];
   return (
     <div className="min-h-screen bg-[#050304] pb-28 text-neutral-100">
       <StepHeader title="Create Room" onBack={onBack} />
       <div className="space-y-6 px-5 pt-5">
+        <div>
+          <p className="mb-2 text-[13px] font-semibold text-neutral-300">Quick Templates</p>
+          <div className="flex flex-wrap gap-2">
+            {TEMPLATES.map((t) => (
+              <button
+                key={t.label}
+                onClick={() => {
+                  setSettings({ ...settings, ...t.patch });
+                  showToast(`Template applied · ${t.label}`);
+                }}
+                className="press rounded-full border border-primary/30 bg-primary/10 px-3.5 py-2 text-[12.5px] font-semibold text-neutral-100"
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div>
           <p className="mb-2 text-[13px] font-semibold text-neutral-300">Room Name</p>
           <input
@@ -335,6 +454,11 @@ function CopyRow({ label, value }: { label: string; value: string }) {
       onClick={() => {
         void navigator.clipboard?.writeText(value);
         setDone(true);
+        showToast(
+          label.toLowerCase().includes("link")
+            ? "Invite link copied 🔗"
+            : `${label} copied 📋`,
+        );
         setTimeout(() => setDone(false), 1600);
       }}
       className={`${card} flex w-full items-center justify-between px-4 py-3.5 text-left`}
@@ -464,6 +588,61 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cache = useRef(new Map<string, WatchVideo[]>());
   const reqId = useRef(0);
+  const [source, setSource] = useState<"youtube" | "gallery" | "drive">("youtube");
+  const [gVideos, setGVideos] = useState<GItem[] | null>(null);
+  const [gError, setGError] = useState<string | null>(null);
+  const [driveLink, setDriveLink] = useState("");
+  const [driveErr, setDriveErr] = useState("");
+
+  // Load the room's Private Gallery videos the first time the tab opens.
+  useEffect(() => {
+    if (source !== "gallery" || gVideos !== null || gError) return;
+    let dead = false;
+    void listGalleryItems(getRoom()).then(({ items, error }) => {
+      if (dead) return;
+      if (error) setGError(error);
+      else setGVideos(galleryVideos(items));
+    });
+    return () => {
+      dead = true;
+    };
+  }, [source, gVideos, gError]);
+
+  const galleryUploader = (it: GItem) => {
+    if (it.owner === getMyId()) return getMyName() || "You";
+    try {
+      return localStorage.getItem(`nealth_partner_${getRoom()}`) || "Partner";
+    } catch {
+      return "Partner";
+    }
+  };
+
+  const pickGallery = (it: GItem) =>
+    setSelected({
+      id: it.path,
+      kind: "gallery",
+      url: it.url,
+      title: titleOf(it),
+      channel: galleryUploader(it),
+      thumb: "",
+    });
+
+  const useDrive = () => {
+    const fid = parseDriveId(driveLink);
+    if (!fid) {
+      setDriveErr("Ye Drive link sahi nahi lag raha — file ka share link paste karo.");
+      return;
+    }
+    setDriveErr("");
+    setSelected({
+      id: fid,
+      kind: "drive",
+      url: driveStreamUrl(fid),
+      title: "Google Drive video",
+      channel: "Google Drive",
+      thumb: driveThumbUrl(fid),
+    });
+  };
 
   const run = useCallback(
     async (query: string) => {
@@ -532,76 +711,212 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
     <div className="min-h-screen bg-[#050304] pb-28 text-neutral-100">
       <StepHeader title="Select Video" onBack={onBack} />
       <div className="px-5 pt-4">
-        <div className={`${card} flex items-center gap-2 px-3.5 py-2.5`}>
-          <Search className="h-4 w-4 text-neutral-500" />
-          <input
-            value={q}
-            onChange={(e) => onQ(e.target.value)}
-            placeholder="Search YouTube"
-            className="flex-1 bg-transparent text-[14.5px] outline-none placeholder:text-neutral-600"
-          />
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
-        </div>
-        {err && <p className="mt-2 text-[12px] text-primary">{err}</p>}
-
-        <p className="mb-2 mt-5 text-[13px] font-semibold text-neutral-300">
-          {q ? "Results" : "Recommended for you"}
-        </p>
-        <div className="space-y-2.5">
-          {results.map((v) => (
+        {/* source tabs: YouTube search vs the room's Private Gallery vs Drive */}
+        <div className="flex rounded-full border border-white/10 bg-[#0d0708] p-1">
+          {(
+            [
+              { id: "youtube", label: "YouTube" },
+              { id: "gallery", label: "Private Gallery" },
+              { id: "drive", label: "Drive" },
+            ] as const
+          ).map((t) => (
             <button
-              key={v.id}
-              onClick={() => setSelected(v)}
-              className={`flex w-full items-center gap-3 rounded-2xl border p-2.5 text-left transition ${
-                selected?.id === v.id ? "border-primary bg-primary/10" : "border-white/8 bg-[#0d0708]/80"
+              key={t.id}
+              onClick={() => setSource(t.id)}
+              className={`press flex-1 rounded-full py-2 text-[13px] font-semibold transition ${
+                source === t.id
+                  ? "bg-gradient-to-r from-teal-500 to-cyan-500 text-white"
+                  : "text-neutral-400"
               }`}
             >
-              <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-neutral-900">
-                <img src={v.thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
-                {v.duration && (
-                  <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 text-[9.5px] font-medium">
-                    {v.duration}
-                  </span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-[13.5px] font-medium leading-snug">{v.title}</p>
-                <p className="mt-0.5 truncate text-[11px] text-neutral-500">
-                  {v.channel}
-                  {v.views ? ` · ${v.views}` : ""}
-                </p>
-              </div>
+              {t.label}
             </button>
           ))}
-          {!loading && results.length === 0 && (
-            <p className="py-6 text-center text-[13px] text-neutral-600">No results yet.</p>
-          )}
         </div>
 
-        <p className="mb-2 mt-6 text-[13px] font-semibold text-neutral-300">Enter YouTube Link</p>
-        <div className={`${card} flex items-center gap-2 p-2`}>
-          <input
-            value={link}
-            onChange={(e) => setLink(e.target.value)}
-            placeholder="Paste YouTube link here"
-            className="flex-1 bg-transparent px-2 py-2 text-[14px] outline-none placeholder:text-neutral-600"
-          />
-          <button
-            onClick={() => void useLink()}
-            className="rounded-lg bg-primary/15 px-3 py-2 text-[13px] font-semibold text-primary"
-          >
-            Use
-          </button>
-        </div>
+        {source === "youtube" ? (
+          <>
+            <div className={`${card} mt-4 flex items-center gap-2 px-3.5 py-2.5`}>
+              <Search className="h-4 w-4 text-neutral-500" />
+              <input
+                value={q}
+                onChange={(e) => onQ(e.target.value)}
+                placeholder="Search YouTube"
+                className="flex-1 bg-transparent text-[14.5px] outline-none placeholder:text-neutral-600"
+              />
+              {loading && <Loader2 className="h-4 w-4 animate-spin text-primary" />}
+            </div>
+            {err && <p className="mt-2 text-[12px] text-primary">{err}</p>}
+
+            <p className="mb-2 mt-5 text-[13px] font-semibold text-neutral-300">
+              {q ? "Results" : "Recommended for you"}
+            </p>
+            <div className="space-y-2.5">
+              {results.map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => setSelected({ ...v, kind: "youtube" })}
+                  className={`flex w-full items-center gap-3 rounded-2xl border p-2.5 text-left transition ${
+                    selected?.id === v.id ? "border-primary bg-primary/10" : "border-white/8 bg-[#0d0708]/80"
+                  }`}
+                >
+                  <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-neutral-900">
+                    <img src={v.thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
+                    {v.duration && (
+                      <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 text-[9.5px] font-medium">
+                        {v.duration}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-[13.5px] font-medium leading-snug">{v.title}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-neutral-500">
+                      {v.channel}
+                      {v.views ? ` · ${v.views}` : ""}
+                    </p>
+                  </div>
+                </button>
+              ))}
+              {!loading && results.length === 0 && (
+                <p className="py-6 text-center text-[13px] text-neutral-600">No results yet.</p>
+              )}
+            </div>
+
+            <p className="mb-2 mt-6 text-[13px] font-semibold text-neutral-300">Enter YouTube Link</p>
+            <div className={`${card} flex items-center gap-2 p-2`}>
+              <input
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                placeholder="Paste YouTube link here"
+                className="flex-1 bg-transparent px-2 py-2 text-[14px] outline-none placeholder:text-neutral-600"
+              />
+              <button
+                onClick={() => void useLink()}
+                className="rounded-lg bg-primary/15 px-3 py-2 text-[13px] font-semibold text-primary"
+              >
+                Use
+              </button>
+            </div>
+          </>
+        ) : source === "gallery" ? (
+          <>
+            <p className="mb-2 mt-5 text-[13px] font-semibold text-neutral-300">
+              Your Private Gallery
+            </p>
+            <p className="mb-3 text-[11.5px] leading-snug text-neutral-500">
+              Videos from your shared Memory Vault — everyone in the room watches
+              in sync. Long movies stream, they don't download first.
+            </p>
+            <div className="space-y-2.5">
+              {gVideos === null && !gError && (
+                <p className="py-6 text-center text-[13px] text-neutral-500">
+                  Loading your Private Gallery…
+                </p>
+              )}
+              {gError && (
+                <p className="py-6 text-center text-[13px] leading-relaxed text-neutral-400">
+                  Couldn't reach your Private Gallery right now — the vault
+                  storage isn't answering. Your videos are safe; they'll appear
+                  here once it's back.
+                </p>
+              )}
+              {gVideos !== null && gVideos.length === 0 && (
+                <p className="py-6 text-center text-[13px] leading-relaxed text-neutral-500">
+                  No videos in your Private Gallery yet — add one from the
+                  Gallery tab and it will show up here.
+                </p>
+              )}
+              {(gVideos ?? []).map((it) => {
+                const title = titleOf(it);
+                const isSel = selected?.kind === "gallery" && selected?.id === it.path;
+                return (
+                  <button
+                    key={it.path}
+                    onClick={() => pickGallery(it)}
+                    className={`flex w-full items-center gap-3 rounded-2xl border p-2.5 text-left transition ${
+                      isSel ? "border-primary bg-primary/10" : "border-white/8 bg-[#0d0708]/80"
+                    }`}
+                  >
+                    <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-neutral-900">
+                      <video
+                        src={it.url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70">
+                        <Play className="h-2.5 w-2.5 fill-white text-white" />
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 text-[13.5px] font-medium leading-snug">{title}</p>
+                      <p className="mt-0.5 truncate text-[11px] text-neutral-500">
+                        {galleryUploader(it)} · {pillDate(it.createdAt)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mb-2 mt-5 text-[13px] font-semibold text-neutral-300">
+              Google Drive Link
+            </p>
+            <p className="mb-3 text-[11.5px] leading-snug text-neutral-500">
+              Drive pe rakhi badi movie ka link paste karo — file Drive pe hi
+              rehti hai, isliye Private Gallery wali size limit yahan nahi
+              lagti. Poora room sync mein saath dekhega.
+            </p>
+            <div className={`${card} flex items-center gap-2 p-2`}>
+              <input
+                value={driveLink}
+                onChange={(e) => setDriveLink(e.target.value)}
+                placeholder="Drive file link paste karo"
+                className="flex-1 bg-transparent px-2 py-2 text-[14px] outline-none placeholder:text-neutral-600"
+              />
+              <button
+                onClick={useDrive}
+                className="rounded-lg bg-primary/15 px-3 py-2 text-[13px] font-semibold text-primary"
+              >
+                Use
+              </button>
+            </div>
+            {driveErr && <p className="mt-2 text-[12px] text-primary">{driveErr}</p>}
+            <p className="mt-3 text-[11.5px] leading-snug text-neutral-500">
+              Dhyan do: file ki sharing “Anyone with the link” honi chahiye,
+              warna video nahi chalega.
+            </p>
+          </>
+        )}
 
         {selected && (
           <div className="mt-6">
             <p className="mb-2 text-[13px] font-semibold text-neutral-300">Selected Video</p>
             <div className={`${card} flex items-center gap-3 p-2.5`}>
-              <img src={selected.thumb} alt="" className="h-14 w-24 rounded-lg object-cover" />
+              {selected.kind === "gallery" && selected.url ? (
+                <video
+                  src={selected.url}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="h-14 w-24 shrink-0 rounded-lg bg-neutral-900 object-cover"
+                />
+              ) : (
+                <img src={selected.thumb} alt="" className="h-14 w-24 shrink-0 rounded-lg object-cover" />
+              )}
               <div className="min-w-0">
                 <p className="line-clamp-2 text-[13.5px] font-medium">{selected.title}</p>
-                <p className="truncate text-[11px] text-neutral-500">{selected.channel}</p>
+                <p className="truncate text-[11px] text-neutral-500">
+                  {selected.kind === "gallery"
+                    ? "Private Gallery · "
+                    : selected.kind === "drive"
+                      ? "Google Drive · "
+                      : ""}
+                  {selected.channel}
+                </p>
               </div>
             </div>
           </div>

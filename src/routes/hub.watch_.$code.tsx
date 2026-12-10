@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Copy,
   Crown,
   Hand,
@@ -32,15 +33,28 @@ import {
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/lib/supabase";
 import { YouTubePlayer, type YtHandle } from "@/components/watch/YouTubePlayer";
+import { GalleryPlayer } from "@/components/watch/GalleryPlayer";
+import { DrivePlayer } from "@/components/watch/DrivePlayer";
 import { searchYouTube, type YtVideo } from "@/lib/youtube.functions";
 import { useVoiceMesh } from "@/hooks/useVoiceMesh";
-import { getMyId, getMyName } from "@/lib/identity";
+import { getMyId, getMyName, getRoom } from "@/lib/identity";
+import {
+  galleryVideos,
+  listGalleryItems,
+  pillDate,
+  titleOf,
+  type GItem,
+} from "@/lib/gallery";
 import {
   DEFAULT_SETTINGS,
+  driveStreamUrl,
+  driveThumbUrl,
   fmtTime,
   getRecent,
   isHostLocal,
+  parseDriveId,
   saveRecent,
+  videoKind,
   type RoomSettings,
   type WatchChatMsg,
   type WatchVideo,
@@ -96,6 +110,12 @@ function WatchRoom() {
 
   const [settings, setSettings] = useState<RoomSettings>(recent?.settings ?? DEFAULT_SETTINGS);
   const [video, setVideo] = useState<WatchVideo | null>(recent?.video ?? null);
+  const videoRef = useRef(video);
+  videoRef.current = video;
+  const [fileError, setFileError] = useState(false);
+  // True while the Drive player is in preview-embed fallback: the iframe
+  // needs the viewer's own taps, so the control shield steps aside.
+  const [driveEmbed, setDriveEmbed] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [chat, setChat] = useState<WatchChatMsg[]>([]);
   const [tab, setTab] = useState<"chat" | "members" | "info">("chat");
@@ -129,10 +149,18 @@ function WatchRoom() {
   const soundTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const applyingRef = useRef(false);
   const lastStateRef = useRef<SyncState | null>(null);
-  const chatEnd = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true); // chat pinned to the latest message?
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showJump, setShowJump] = useState(false);
+  const [ambient, setAmbient] = useState<string | null>(null);
 
   const voice = useVoiceMesh(code, myId, settings.voiceChat);
+  // The room channel effect subscribes once, so it must reach the voice
+  // controls through a ref — closing over `voice` directly froze micOn at
+  // its first-render value and host "Mute All" never fired.
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
 
   const link = typeof window !== "undefined" ? `${window.location.origin}/hub/watch/${code}` : "";
 
@@ -162,6 +190,9 @@ function WatchRoom() {
     [video, myId, settings, send],
   );
 
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   const applyState = useCallback((s: SyncState) => {
     const p = player.current;
     lastStateRef.current = s;
@@ -170,10 +201,23 @@ function WatchRoom() {
     if (!p || !readyRef.current) return;
     const elapsed = s.playing ? Math.max(0, (Date.now() - s.at) / 1000) : 0;
     const target = s.time + elapsed;
+    // Source switch (YouTube <-> Private Gallery): the mounted player is
+    // still the old component, so don't drive it with the new source. The
+    // render swaps the player and the new player's onReady re-applies this
+    // state — this pass only mirrors the video + play flag.
+    if (s.video && videoKind(s.video) !== videoKind(videoRef.current)) {
+      setPlaying(s.playing);
+      return;
+    }
     applyingRef.current = true;
     if (s.video && s.video.id !== currentVideoId.current) {
       currentVideoId.current = s.video.id;
-      p.load(s.video.id, target);
+      p.load(
+        (s.video.kind === "gallery" || s.video.kind === "drive") && s.video.url
+          ? s.video.url
+          : s.video.id,
+        target,
+      );
       if (!s.playing) setTimeout(() => p.pause(), 400);
     } else {
       if (Math.abs(p.getTime() - target) > DRIFT) p.seek(target, true);
@@ -184,6 +228,56 @@ function WatchRoom() {
     setTimeout(() => (applyingRef.current = false), 600);
   }, []);
   const currentVideoId = useRef<string | null>(recent?.video?.id ?? null);
+
+  // Guest playback control (Pass 9 fix): when the room allows everyone
+  // to play (hostOnlyPlay off), a guest's play / pause / seek / video
+  // pick used to change only their own player — broadcastState is
+  // host-only and the host ignored guest states, so the guest snapped
+  // back to the host's position within ~2s and "Allow Everyone to Play"
+  // never actually worked. Guests now send a lightweight "ctl" event;
+  // the host (still the single sync authority) applies it to its own
+  // player and rebroadcasts the authoritative state to the whole room.
+  const handleControl = useCallback(
+    (c: { video?: WatchVideo; playing?: boolean; time?: number }) => {
+      if (!isHostRef.current) return;
+      if (settingsRef.current.hostOnlyPlay) return;
+      if (c.video) {
+        // Host adopts the guest's pick — the swap effect / onReady path
+        // loads it and broadcasts it, like a host pick.
+        if (c.video.id !== currentVideoId.current) setVideo(c.video);
+        return;
+      }
+      const p = player.current;
+      if (!p || !readyRef.current) return;
+      if (typeof c.time === "number" && Math.abs(p.getTime() - c.time) > DRIFT)
+        p.seek(c.time, true);
+      if (c.playing === true && !p.isPlaying()) p.play();
+      if (c.playing === false && p.isPlaying()) p.pause();
+      setPlaying(c.playing ?? p.isPlaying());
+      broadcastState({
+        playing: c.playing,
+        time: c.time ?? p.getTime(),
+        at: Date.now(),
+      });
+    },
+    [broadcastState],
+  );
+  const handleControlRef = useRef(handleControl);
+  handleControlRef.current = handleControl;
+
+  // Emit a playback change: hosts broadcast authoritative state;
+  // guests (when allowed to control) relay it to the host via "ctl".
+  const emitState = (over: Partial<SyncState>) => {
+    if (isHostRef.current) {
+      broadcastState(over);
+    } else if (canControl) {
+      send("ctl", {
+        video: over.video,
+        playing: over.playing,
+        time: over.time,
+      } as Record<string, unknown>);
+    }
+  };
 
   // ---- realtime room channel -------------------------------------------
   useEffect(() => {
@@ -219,6 +313,11 @@ function WatchRoom() {
       .on("broadcast", { event: "req" }, () => {
         if (isHostRef.current) broadcastState();
       })
+      .on("broadcast", { event: "ctl" }, ({ payload }) => {
+        handleControlRef.current(
+          payload as { video?: WatchVideo; playing?: boolean; time?: number },
+        );
+      })
       .on("broadcast", { event: "chat" }, ({ payload }) => {
         const m = payload as unknown as WatchChatMsg;
         setChat((c) => (c.some((x) => x.id === m.id) ? c : [...c, m].slice(-200)));
@@ -233,7 +332,7 @@ function WatchRoom() {
         setTimeout(() => setTypingFrom(""), 2200);
       })
       .on("broadcast", { event: "muteall" }, () => {
-        if (voice.micOn) void voice.toggleMic();
+        if (voiceRef.current.micOn) void voiceRef.current.toggleMic();
       });
 
     void ch.subscribe(async (status) => {
@@ -288,9 +387,89 @@ function WatchRoom() {
     return () => clearInterval(t);
   }, []);
 
+  // WhatsApp-style chat scrolling: follow new messages only while the user
+  // is already at (or near) the bottom, or when they sent the message
+  // themselves. Scrolling up to read history never yanks them back down —
+  // a "new messages" pill appears instead. We scroll the chat container
+  // itself, never scrollIntoView (which dragged the whole page along and
+  // fought the user on every incoming message).
   useEffect(() => {
-    chatEnd.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chat.length]);
+    const el = chatScrollRef.current;
+    const last = chat[chat.length - 1];
+    if (!el || !last) return;
+    if (last.from === myId || stickRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowJump(false);
+    } else {
+      setShowJump(true);
+    }
+  }, [chat, myId]);
+
+  // The chat pane remounts when the user returns from another tab — restore
+  // the pinned-to-bottom position they left.
+  useEffect(() => {
+    if (tab !== "chat") return;
+    const el = chatScrollRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [tab]);
+
+  const onChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+    stickRef.current = nearBottom;
+    if (nearBottom) setShowJump(false);
+  };
+
+  const jumpToLatest = () => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    stickRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setShowJump(false);
+  };
+
+  // Ambient theme: sample the playing video's thumbnail once per video to
+  // tint the chat backdrop (the heavily blurred thumbnail layer behind the
+  // messages does the rest). Runs on media change only — no per-frame work.
+  useEffect(() => {
+    setAmbient(null);
+    const thumb = video?.thumb;
+    if (!thumb) return;
+    let dead = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = 12;
+        c.height = 12;
+        const g = c.getContext("2d");
+        if (!g) return;
+        g.drawImage(img, 0, 0, 12, 12);
+        const d = g.getImageData(0, 0, 12, 12).data;
+        let r = 0;
+        let gn = 0;
+        let b = 0;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          r += d[i];
+          gn += d[i + 1];
+          b += d[i + 2];
+          n += 1;
+        }
+        if (!dead && n > 0) {
+          setAmbient(`rgb(${Math.round(r / n)}, ${Math.round(gn / n)}, ${Math.round(b / n)})`);
+        }
+      } catch {
+        /* thumbnail not CORS-readable — the blurred layer still themes the chat */
+      }
+    };
+    img.src = thumb;
+    return () => {
+      dead = true;
+    };
+  }, [video]);
 
   // save room in recents whenever the video changes
   useEffect(() => {
@@ -366,6 +545,8 @@ function WatchRoom() {
   }, [playing, needsTap]);
 
   useEffect(() => setYtError(null), [video?.id]);
+  useEffect(() => setFileError(false), [video?.id]);
+  useEffect(() => setDriveEmbed(false), [video?.id]);
 
   // real fullscreen + landscape rotation, like YouTube
   const enterFs = useCallback(async () => {
@@ -413,13 +594,13 @@ function WatchRoom() {
       p.pause();
       setPlaying(false);
       setShowCtl(true);
-      broadcastState({ playing: false, time: p.getTime(), at: Date.now() });
+      emitState({ playing: false, time: p.getTime(), at: Date.now() });
     } else {
       p.play();
       forceSound();
       setPlaying(true);
       bumpCtl(700);
-      broadcastState({ playing: true, time: p.getTime(), at: Date.now() });
+      emitState({ playing: true, time: p.getTime(), at: Date.now() });
     }
   };
 
@@ -429,7 +610,7 @@ function WatchRoom() {
     const t = Math.max(0, p.getTime() + delta);
     p.seek(t, true);
     setCur(t);
-    broadcastState({ time: t, at: Date.now(), playing: p.isPlaying() });
+    emitState({ time: t, at: Date.now(), playing: p.isPlaying() });
   };
 
   const scrub = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -438,7 +619,7 @@ function WatchRoom() {
     const t = Number(e.target.value);
     p.seek(t, true);
     setCur(t);
-    broadcastState({ time: t, at: Date.now(), playing: p.isPlaying() });
+    emitState({ time: t, at: Date.now(), playing: p.isPlaying() });
   };
 
   const sendChat = () => {
@@ -451,6 +632,7 @@ function WatchRoom() {
       text,
       at: Date.now(),
     };
+    stickRef.current = true; // my own message always lands me at the bottom
     setChat((c) => [...c, msg].slice(-200));
     send("chat", msg as unknown as Record<string, unknown>);
     setInput("");
@@ -471,7 +653,12 @@ function WatchRoom() {
     p.mute();
     if (currentVideoId.current !== video.id) {
       currentVideoId.current = video.id;
-      p.load(video.id, 0);
+      p.load(
+        (video.kind === "gallery" || video.kind === "drive") && video.url
+          ? video.url
+          : video.id,
+        0,
+      );
     }
     p.play();
     setPlaying(true);
@@ -505,28 +692,45 @@ function WatchRoom() {
     setTimeout(() => forceSound(), 900);
   };
 
-  const pickVideo = (v: YtVideo) => {
+  // Start a freshly picked video (either source) for the whole room. When
+  // the mounted player already matches the new video's source we can load
+  // it immediately; on a source switch the player component swaps and its
+  // onReady (plus the host swap effect below) starts + broadcasts it.
+  const startPickedVideo = (next: WatchVideo) => {
     setSearchOpen(false);
-    const next: WatchVideo = {
+    const sameKind = videoKind(videoRef.current) === videoKind(next);
+    setVideo(next);
+    setNeedsTap(false);
+    const p = player.current;
+    if (p && readyRef.current && sameKind) {
+      currentVideoId.current = next.id;
+      wantUnmute.current = true;
+      p.mute();
+      p.load(
+        (next.kind === "gallery" || next.kind === "drive") && next.url ? next.url : next.id,
+        0,
+      );
+      p.play();
+      setPlaying(true);
+      emitState({ video: next, playing: true, time: 0, at: Date.now() });
+    } else if (!isHostRef.current) {
+      // Guest pick on a source switch / not-ready player: nothing was
+      // loaded locally yet (the player component swaps first) — still
+      // relay the pick so the host adopts and broadcasts it.
+      emitState({ video: next, playing: true, time: 0, at: Date.now() });
+    }
+  };
+
+  const pickVideo = (v: YtVideo) => {
+    startPickedVideo({
       id: v.id,
       title: v.title,
       channel: v.channel,
       duration: v.duration,
       views: v.views,
       thumb: v.thumb,
-    };
-    setVideo(next);
-    setNeedsTap(false);
-    const p = player.current;
-    if (p && readyRef.current) {
-      currentVideoId.current = v.id;
-      wantUnmute.current = true;
-      p.mute();
-      p.load(v.id, 0);
-      p.play();
-      setPlaying(true);
-      broadcastState({ video: next, playing: true, time: 0, at: Date.now() });
-    }
+      kind: "youtube",
+    });
   };
 
   // Host swaps the video after the party started → load + play it right away.
@@ -626,14 +830,35 @@ function WatchRoom() {
       >
         <div className={`relative w-full ${theater ? "h-full" : "aspect-video"}`}>
           {video ? (
-            <YouTubePlayer
-              ref={player}
-              videoId={video.id}
-              onReady={onPlayerReady}
-              onStateChange={onPlayerState}
-              onError={(c) => setYtError(c)}
-              className="h-full w-full"
-            />
+            videoKind(video) === "gallery" ? (
+              <GalleryPlayer
+                ref={player}
+                src={video.url ?? ""}
+                onReady={onPlayerReady}
+                onStateChange={onPlayerState}
+                onError={() => setFileError(true)}
+                className="h-full w-full bg-black object-contain"
+              />
+            ) : videoKind(video) === "drive" ? (
+              <DrivePlayer
+                ref={player}
+                fileId={video.id}
+                onReady={onPlayerReady}
+                onStateChange={onPlayerState}
+                onError={() => setFileError(true)}
+                onModeChange={(m) => setDriveEmbed(m === "embed")}
+                className="h-full w-full bg-black object-contain"
+              />
+            ) : (
+              <YouTubePlayer
+                ref={player}
+                videoId={video.id}
+                onReady={onPlayerReady}
+                onStateChange={onPlayerState}
+                onError={(c) => setYtError(c)}
+                className="h-full w-full"
+              />
+            )
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-neutral-500">
               <MonitorPlay className="h-10 w-10" />
@@ -641,9 +866,13 @@ function WatchRoom() {
             </div>
           )}
 
-          {/* transparent shield: taps toggle our own controls, not YouTube's */}
+          {/* transparent shield: taps toggle our own controls, not YouTube's.
+              In Drive preview-embed mode it steps aside (pointer-events-none)
+              so viewers can press play inside the iframe themselves. */}
           <div
-            className="absolute inset-0"
+            className={`absolute inset-0 ${
+              driveEmbed && video && videoKind(video) === "drive" ? "pointer-events-none" : ""
+            }`}
             onClick={() => {
               if (videoMuted) forceSound();
               if (showCtl && playing) setShowCtl(false);
@@ -755,7 +984,7 @@ function WatchRoom() {
             </div>
           )}
 
-          {ytError !== null && video && (
+          {ytError !== null && video && videoKind(video) === "youtube" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center">
               <p className="text-[13.5px] font-semibold">This video can't be embedded</p>
               <p className="text-[11.5px] text-neutral-400">
@@ -769,6 +998,16 @@ function WatchRoom() {
               >
                 Open on YouTube
               </a>
+            </div>
+          )}
+
+          {fileError && video && videoKind(video) === "gallery" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center">
+              <p className="text-[13.5px] font-semibold">This gallery video couldn't be played</p>
+              <p className="text-[11.5px] text-neutral-400">
+                The file may still be loading, or the Private Gallery storage isn't
+                reachable right now. Pick another video or try again in a bit.
+              </p>
             </div>
           )}
 
@@ -814,6 +1053,12 @@ function WatchRoom() {
             <CtrlBtn danger Icon={X} label="Leave" onClick={leave} />
           </div>
 
+          {voice.micError && (
+            <p className="mx-4 mt-2 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-[12px] leading-snug text-red-200">
+              {voice.micError}
+            </p>
+          )}
+
           {/* tabs */}
           <div className="mt-3 flex border-b border-white/6 px-2">
             {(["chat", "members", "info"] as const).map((t) => (
@@ -837,24 +1082,57 @@ function WatchRoom() {
           </div>
 
           {tab === "chat" && (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-4 py-3">
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              {/* Ambient glass backdrop, Reo-style: the currently playing
+                  video's artwork, heavily blurred + darkened, tinted by its
+                  sampled average colour. Swaps whenever the video changes. */}
+              <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+                {video?.thumb && (
+                  <img
+                    key={video.id}
+                    src={video.thumb}
+                    alt=""
+                    className="h-full w-full scale-[1.7] object-cover opacity-40 blur-3xl saturate-150"
+                  />
+                )}
+                <div className="absolute inset-0 bg-[#050304]/55" />
+                {ambient && (
+                  <div
+                    className="absolute inset-0 transition-[background] duration-700"
+                    style={{
+                      background: `radial-gradient(110% 80% at 50% 0%, ${ambient.replace("rgb", "rgba").replace(")", ", 0.28)")} 0%, transparent 65%)`,
+                    }}
+                  />
+                )}
+              </div>
+
+              <div
+                ref={chatScrollRef}
+                onScroll={onChatScroll}
+                className="relative flex-1 space-y-2.5 overflow-y-auto px-4 py-3"
+              >
                 {chat.length === 0 && (
-                  <p className="py-6 text-center text-[12.5px] text-neutral-600">
+                  <p className="py-6 text-center text-[12.5px] text-neutral-400">
                     Say something while you watch…
                   </p>
                 )}
                 {chat.map((m) => (
                   <div key={m.id} className="flex gap-2.5">
-                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[11px] font-bold text-primary">
+                    <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/10 text-[11px] font-bold text-primary backdrop-blur-md">
                       {initials(m.name)}
                     </span>
-                    <div className="min-w-0 flex-1 rounded-xl border border-white/6 bg-[#0d0708]/80 px-3 py-2">
+                    <div
+                      className={`min-w-0 flex-1 rounded-xl border px-3 py-2 shadow-[0_4px_24px_-10px_rgba(0,0,0,0.7)] backdrop-blur-md ${
+                        m.from === myId
+                          ? "border-primary/25 bg-primary/[0.12]"
+                          : "border-white/10 bg-white/[0.07]"
+                      }`}
+                    >
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="truncate text-[12.5px] font-semibold text-primary/90">
                           {m.from === myId ? "You" : m.name}
                         </span>
-                        <span className="shrink-0 text-[10px] text-neutral-600">
+                        <span className="shrink-0 text-[10px] text-neutral-400">
                           {new Date(m.at).toLocaleTimeString("en-GB", {
                             hour: "2-digit",
                             minute: "2-digit",
@@ -866,14 +1144,22 @@ function WatchRoom() {
                   </div>
                 ))}
                 {typingFrom && (
-                  <p className="pl-11 text-[11px] text-neutral-500">{typingFrom} is typing…</p>
+                  <p className="pl-11 text-[11px] text-neutral-400">{typingFrom} is typing…</p>
                 )}
-                <div ref={chatEnd} />
               </div>
 
+              {showJump && (
+                <button
+                  onClick={jumpToLatest}
+                  className="absolute bottom-20 right-4 z-10 flex items-center gap-1 rounded-full border border-primary/40 bg-[#0d0708]/85 py-1.5 pl-3 pr-2 text-[11.5px] font-semibold text-primary shadow-lg backdrop-blur-md"
+                >
+                  New messages <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+              )}
+
               {settings.textChat && (
-                <div className="flex items-center gap-2 border-t border-white/6 px-3 py-2.5">
-                  <div className="flex flex-1 items-center gap-2 rounded-full border border-white/8 bg-[#0d0708] px-3.5 py-2">
+                <div className="relative flex items-center gap-2 border-t border-white/10 bg-white/[0.04] px-3 py-2.5 backdrop-blur-md">
+                  <div className="flex flex-1 items-center gap-2 rounded-full border border-white/10 bg-black/30 px-3.5 py-2">
                     <input
                       value={input}
                       onChange={(e) => {
@@ -1029,7 +1315,13 @@ function WatchRoom() {
       )}
 
       {/* video search sheet */}
-      {searchOpen && <SearchSheet onClose={() => setSearchOpen(false)} onPick={pickVideo} />}
+      {searchOpen && (
+        <SearchSheet
+          onClose={() => setSearchOpen(false)}
+          onPick={pickVideo}
+          onPickWatch={startPickedVideo}
+        />
+      )}
 
       {/* invite sheet */}
       {invite && (
@@ -1207,15 +1499,74 @@ const searchCache = new Map<string, YtVideo[]>();
 function SearchSheet({
   onClose,
   onPick,
+  onPickWatch,
 }: {
   onClose: () => void;
   onPick: (v: YtVideo) => void;
+  onPickWatch: (v: WatchVideo) => void;
 }) {
   const run = useServerFn(searchYouTube);
   const [q, setQ] = useState("");
   const [list, setList] = useState<YtVideo[]>([]);
   const [busy, setBusy] = useState(false);
   const reqId = useRef(0);
+  const [source, setSource] = useState<"youtube" | "gallery" | "drive">("youtube");
+  const [gVideos, setGVideos] = useState<GItem[] | null>(null);
+  const [gError, setGError] = useState<string | null>(null);
+  const [driveLink, setDriveLink] = useState("");
+  const [driveErr, setDriveErr] = useState("");
+
+  // Load the room's Private Gallery videos the first time the tab opens.
+  useEffect(() => {
+    if (source !== "gallery" || gVideos !== null || gError) return;
+    let dead = false;
+    void listGalleryItems(getRoom()).then(({ items, error }) => {
+      if (dead) return;
+      if (error) setGError(error);
+      else setGVideos(galleryVideos(items));
+    });
+    return () => {
+      dead = true;
+    };
+  }, [source, gVideos, gError]);
+
+  const myId = getMyId();
+  const galleryUploader = (it: GItem) => {
+    if (it.owner === myId) return getMyName() || "You";
+    try {
+      return localStorage.getItem(`nealth_partner_${getRoom()}`) || "Partner";
+    } catch {
+      return "Partner";
+    }
+  };
+
+  const pickGallery = (it: GItem) => {
+    onPickWatch({
+      id: it.path,
+      kind: "gallery",
+      url: it.url,
+      title: titleOf(it),
+      channel: galleryUploader(it),
+      thumb: "",
+    });
+  };
+
+  const pickDrive = () => {
+    const fid = parseDriveId(driveLink);
+    if (!fid) {
+      setDriveErr("Ye Drive link sahi nahi lag raha — file ka share link paste karo.");
+      return;
+    }
+    setDriveErr("");
+    onPickWatch({
+      id: fid,
+      kind: "drive",
+      url: driveStreamUrl(fid),
+      title: "Google Drive video",
+      channel: "Google Drive",
+      thumb: driveThumbUrl(fid),
+    });
+  };
 
   useEffect(() => {
     const term = q.trim();
@@ -1250,48 +1601,152 @@ function SearchSheet({
   }, [q, run]);
 
   return (
-    <Sheet title="Search a video" onClose={onClose}>
-      <div className="px-4 pb-2 pt-3">
-        <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0d0708] px-3 py-2.5">
-          <Search className="h-4 w-4 text-neutral-500" />
-          <input
-            autoFocus
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search YouTube…"
-            className="flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-600"
-          />
-          {q && (
-            <button onClick={() => setQ("")} className="text-neutral-500">
-              <X className="h-4 w-4" />
+    <Sheet title="Pick a video" onClose={onClose}>
+      {/* source tabs: YouTube search vs the room's Private Gallery vs Drive */}
+      <div className="px-4 pt-3">
+        <div className="flex rounded-full border border-white/10 bg-[#0d0708] p-1">
+          {(
+            [
+              { id: "youtube", label: "YouTube" },
+              { id: "gallery", label: "Private Gallery" },
+              { id: "drive", label: "Drive" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setSource(t.id)}
+              className={`press flex-1 rounded-full py-2 text-[13px] font-semibold transition ${
+                source === t.id
+                  ? "bg-gradient-to-r from-teal-500 to-cyan-500 text-white"
+                  : "text-neutral-400"
+              }`}
+            >
+              {t.label}
             </button>
-          )}
+          ))}
         </div>
       </div>
-      <div className="max-h-[52vh] space-y-2 overflow-y-auto px-4 pb-2">
-        {busy && list.length === 0 && (
-          <p className="py-6 text-center text-[12.5px] text-neutral-500">Searching…</p>
-        )}
-        {!busy && q.trim().length >= 2 && list.length === 0 && (
-          <p className="py-6 text-center text-[12.5px] text-neutral-500">No results</p>
-        )}
-        {list.map((v) => (
-          <button
-            key={v.id}
-            onClick={() => onPick(v)}
-            className="flex w-full items-center gap-3 rounded-xl border border-white/6 bg-[#0d0708]/80 p-2 text-left"
-          >
-            <img src={v.thumb} alt="" loading="lazy" className="h-12 w-20 rounded-lg object-cover" />
-            <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 block text-[13px] leading-snug">{v.title}</span>
-              <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
-                {v.channel} {v.duration ? `· ${v.duration}` : ""}
+
+      {source === "youtube" ? (
+        <>
+          <div className="px-4 pb-2 pt-3">
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0d0708] px-3 py-2.5">
+              <Search className="h-4 w-4 text-neutral-500" />
+              <input
+                autoFocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search YouTube…"
+                className="flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-600"
+              />
+              {q && (
+                <button onClick={() => setQ("")} className="text-neutral-500">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="max-h-[52vh] space-y-2 overflow-y-auto px-4 pb-2">
+            {busy && list.length === 0 && (
+              <p className="py-6 text-center text-[12.5px] text-neutral-500">Searching…</p>
+            )}
+            {!busy && q.trim().length >= 2 && list.length === 0 && (
+              <p className="py-6 text-center text-[12.5px] text-neutral-500">No results</p>
+            )}
+            {list.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => onPick(v)}
+                className="flex w-full items-center gap-3 rounded-xl border border-white/6 bg-[#0d0708]/80 p-2 text-left"
+              >
+                <img src={v.thumb} alt="" loading="lazy" className="h-12 w-20 rounded-lg object-cover" />
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-2 block text-[13px] leading-snug">{v.title}</span>
+                  <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                    {v.channel} {v.duration ? `· ${v.duration}` : ""}
+                  </span>
+                </span>
+                <Play className="h-4 w-4 shrink-0 fill-primary text-primary" />
+              </button>
+            ))}
+          </div>
+        </>
+      ) : source === "gallery" ? (
+        <div className="max-h-[58vh] space-y-2 overflow-y-auto px-4 pb-2 pt-3">
+          <p className="pb-1 text-[11.5px] leading-snug text-neutral-500">
+            From your shared Memory Vault — plays for everyone in the room, in sync.
+            Long movies stream, they don't download first.
+          </p>
+          {gVideos === null && !gError && (
+            <p className="py-6 text-center text-[12.5px] text-neutral-500">
+              Loading your Private Gallery…
+            </p>
+          )}
+          {gError && (
+            <p className="py-6 text-center text-[12.5px] leading-relaxed text-neutral-400">
+              Couldn't reach your Private Gallery right now — the vault storage
+              isn't answering. Your videos are safe; they'll appear here once
+              it's back.
+            </p>
+          )}
+          {gVideos !== null && gVideos.length === 0 && (
+            <p className="py-6 text-center text-[12.5px] leading-relaxed text-neutral-500">
+              No videos in your Private Gallery yet — add one from the Gallery
+              tab and it will show up here.
+            </p>
+          )}
+          {(gVideos ?? []).map((it) => (
+            <button
+              key={it.path}
+              onClick={() => pickGallery(it)}
+              className="press flex w-full items-center gap-3 rounded-xl border border-white/6 bg-[#0d0708]/80 p-2 text-left"
+            >
+              <video
+                src={it.url}
+                muted
+                playsInline
+                preload="metadata"
+                className="h-12 w-20 shrink-0 rounded-lg bg-neutral-900 object-cover"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 block text-[13px] leading-snug">{titleOf(it)}</span>
+                <span className="mt-0.5 block truncate text-[11px] text-neutral-500">
+                  {galleryUploader(it)} · {pillDate(it.createdAt)}
+                </span>
               </span>
-            </span>
-            <Play className="h-4 w-4 shrink-0 fill-primary text-primary" />
-          </button>
-        ))}
-      </div>
+              <Play className="h-4 w-4 shrink-0 fill-primary text-primary" />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="px-4 pb-2 pt-3">
+          <p className="pb-2 text-[11.5px] leading-snug text-neutral-500">
+            Drive pe rakhi badi movie ka link paste karo — file Drive pe hi
+            rehti hai, isliye Private Gallery wali size limit yahan nahi
+            lagti. Poora room sync mein saath dekhega.
+          </p>
+          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0d0708] px-3 py-2">
+            <input
+              autoFocus
+              value={driveLink}
+              onChange={(e) => setDriveLink(e.target.value)}
+              placeholder="Drive file link paste karo"
+              className="flex-1 bg-transparent text-[14px] outline-none placeholder:text-neutral-600"
+            />
+            <button
+              onClick={pickDrive}
+              className="shrink-0 rounded-lg bg-primary/15 px-3 py-1.5 text-[13px] font-semibold text-primary"
+            >
+              Use
+            </button>
+          </div>
+          {driveErr && <p className="mt-2 text-[12px] text-primary">{driveErr}</p>}
+          <p className="mt-2.5 text-[11.5px] leading-snug text-neutral-500">
+            Dhyan do: file ki sharing “Anyone with the link” honi chahiye,
+            warna video nahi chalega.
+          </p>
+        </div>
+      )}
     </Sheet>
   );
 }

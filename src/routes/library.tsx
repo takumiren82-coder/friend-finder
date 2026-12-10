@@ -30,14 +30,14 @@ function LibraryPage() {
   return (
     <div className="min-h-screen bg-[#0a0a0f] pb-28 font-body text-neutral-100">
       <header className="flex items-center gap-3 px-4 pt-5">
-        <Link to="/" aria-label="Back" className="text-[#c9a84c]">
+        <Link to="/" aria-label="Back" className="text-[#14b8a6]">
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="font-heading text-xl font-semibold text-neutral-50">Library</h1>
       </header>
 
-      <div className="mx-4 mt-4 flex items-center gap-2 rounded-2xl border border-[#c9a84c]/30 bg-[#141420] px-3 py-2">
-        <Search className="h-4 w-4 text-[#c9a84c]" />
+      <div className="mx-4 mt-4 flex items-center gap-2 rounded-2xl border border-[#14b8a6]/30 bg-[#141420] px-3 py-2">
+        <Search className="h-4 w-4 text-[#14b8a6]" />
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -53,7 +53,7 @@ function LibraryPage() {
             onClick={() => setFilter(f)}
             className={`whitespace-nowrap rounded-full border px-4 py-1.5 text-xs font-medium transition-colors ${
               filter === f
-                ? "border-[#c9a84c] bg-[#c9a84c]/15 text-[#c9a84c]"
+                ? "border-[#14b8a6] bg-[#14b8a6]/15 text-[#14b8a6]"
                 : "border-white/10 text-neutral-400 hover:text-neutral-200"
             }`}
           >
@@ -76,7 +76,7 @@ function LibraryPage() {
             <div className="p-2.5">
               <p className="line-clamp-2 text-sm font-semibold text-neutral-100">{b.title}</p>
               <p className="mt-0.5 text-[11px] italic text-neutral-400">{b.author}</p>
-              <p className="mt-1 text-[10px] font-medium tracking-wide text-[#c9a84c]">{b.category}</p>
+              <p className="mt-1 text-[10px] font-medium tracking-wide text-[#14b8a6]">{b.category}</p>
             </div>
           </Link>
         ))}

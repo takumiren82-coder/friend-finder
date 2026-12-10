@@ -1,19 +1,22 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, Download, X, Trash2, ArrowLeft, SlidersHorizontal, Settings, Lock, Check, ShieldCheck, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Download, X, Trash2, SlidersHorizontal, Lock, Check, ShieldCheck, UserPlus, Sparkles, ChevronLeft, Play, Heart, Pause } from "lucide-react";
 import { supabase, GALLERY_BUCKET } from "@/lib/supabase";
 import { BottomNav } from "@/components/BottomNav";
-import { getMyId, getRoom } from "@/lib/identity";
+import { getMyId, getMyName, getRoom } from "@/lib/identity";
+import {
+  isVideoName,
+  listGalleryItems,
+  pillDate,
+  titleOf,
+  type GItem,
+} from "@/lib/gallery";
+import { useLocalState } from "@/lib/extras-store";
+import { showToast } from "@/lib/toast";
 
 export const Route = createFileRoute("/hub/gallery")({
   component: PrivateGallery,
 });
-
-interface GItem {
-  name: string;
-  url: string;
-  path: string;
-}
 
 /** Who is allowed to open this room's Memory Vault (max 5 people). */
 interface VaultMember {
@@ -38,20 +41,43 @@ function loadMembers(room: string): VaultMember[] {
   return [{ id: "partner", name: "Partner", allowed: true }];
 }
 
+function dayKey(iso: string) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** Section label: Today / Yesterday / weekday within the last week / date. */
+function groupLabel(iso: string) {
+  const now = new Date();
+  if (dayKey(iso) === dayKey(now.toISOString())) return "Today";
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (dayKey(iso) === dayKey(y.toISOString())) return "Yesterday";
+  const diffDays = Math.floor(
+    (new Date(dayKey(now.toISOString())).getTime() - new Date(dayKey(iso)).getTime()) / 86400000,
+  );
+  const d = new Date(iso);
+  if (diffDays < 7) return d.toLocaleDateString("en-IN", { weekday: "long" });
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
+}
 
 function PrivateGallery() {
   const navigate = useNavigate();
   const [ready, setReady] = useState(false);
   const [room, setRoom] = useState("");
   const [myId, setMyId] = useState("");
-  const [partner, setPartner] = useState<GItem[]>([]);
-  const [mine, setMine] = useState<GItem[]>([]);
+  const [items, setItems] = useState<GItem[]>([]);
   const [active, setActive] = useState<GItem | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState("All");
+  // Pass 3: sort order, favourites and slideshow.
+  const [sort, setSort] = useState<"newest" | "oldest" | "name">("newest");
+  const [favs, setFavs] = useLocalState<string[]>("nealth_gallery_favs", []);
+  const [slideshow, setSlideshow] = useState(false);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
+  const filmstripRef = useRef<HTMLDivElement>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [members, setMembers] = useState<VaultMember[]>([]);
 
@@ -72,34 +98,15 @@ function PrivateGallery() {
   };
   const allowedCount = members.filter((m) => m.allowed).length;
 
-
   const load = useCallback(async () => {
     if (!room) return;
-    // Each member uploads under `${room}/${uid}/...`
-    const { data: folders, error: ferr } = await supabase.storage
-      .from(GALLERY_BUCKET)
-      .list(room, { limit: 100 });
-    if (ferr) {
-      setError(ferr.message);
+    const { items: all, error: err } = await listGalleryItems(room);
+    if (err) {
+      setError(err);
       return;
     }
-    const uidFolders = (folders ?? []).filter((f) => f.id === null).map((f) => f.name);
-    const mineItems: GItem[] = [];
-    const partnerItems: GItem[] = [];
-    for (const uid of uidFolders) {
-      const { data: files } = await supabase.storage
-        .from(GALLERY_BUCKET)
-        .list(`${room}/${uid}`, { limit: 200, sortBy: { column: "created_at", order: "desc" } });
-      for (const f of files ?? []) {
-        if (f.id === null) continue;
-        const path = `${room}/${uid}/${f.name}`;
-        const { data: pub } = supabase.storage.from(GALLERY_BUCKET).getPublicUrl(path);
-        (uid === myId ? mineItems : partnerItems).push({ name: f.name, url: pub.publicUrl, path });
-      }
-    }
-    setMine(mineItems);
-    setPartner(partnerItems);
-  }, [room, myId]);
+    setItems(all);
+  }, [room]);
 
   useEffect(() => {
     load();
@@ -137,6 +144,87 @@ function PrivateGallery() {
     }
   };
 
+  // Flat, tab-filtered list in the chosen sort order — the filmstrip and
+  // slideshow follow this order too.
+  const flat = useMemo(() => {
+    let list: GItem[];
+    if (tab === "Videos") list = items.filter((i) => isVideoName(i.name));
+    else if (tab === "Screenshots") list = [];
+    else if (tab === "Photos") list = items.filter((i) => !isVideoName(i.name));
+    else if (tab === "Favourites") list = items.filter((i) => favs.includes(i.path));
+    else list = [...items];
+    const byDate = (a: GItem, b: GItem) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    if (sort === "newest") list.sort((a, b) => byDate(b, a));
+    else if (sort === "oldest") list.sort(byDate);
+    else list.sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
+    return list;
+  }, [items, tab, favs, sort]);
+
+  // Group by real calendar day. Date sorts keep chronological groups;
+  // Name sort orders items inside each day group instead.
+  const groups = useMemo(() => {
+    const byDay = new Map<string, { label: string; items: GItem[]; t: number }>();
+    for (const it of items) {
+      const label = groupLabel(it.createdAt);
+      const g = byDay.get(label);
+      if (g) g.items.push(it);
+      else
+        byDay.set(label, {
+          label,
+          items: [it],
+          t: new Date(it.createdAt).getTime(),
+        });
+    }
+    let out = [...byDay.values()].sort((a, b) => b.t - a.t);
+    if (sort === "oldest") out = [...out].reverse();
+    for (const g of out) {
+      const inTab = g.items.filter((it) => flat.includes(it));
+      g.items =
+        sort === "name"
+          ? inTab.sort((a, b) => titleOf(a).localeCompare(titleOf(b)))
+          : inTab.sort((a, b) =>
+              sort === "oldest"
+                ? new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+                : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+            );
+    }
+    return out.filter((g) => g.items.length > 0).map(({ label, items: gi }) => ({ label, items: gi }));
+  }, [items, flat, sort]);
+
+  const toggleFav = (path: string) => {
+    const has = favs.includes(path);
+    setFavs((p) => (has ? p.filter((x) => x !== path) : [...p, path]));
+    showToast(has ? "Removed from favourites" : "Added to favourites ❤️");
+  };
+
+  // Slideshow: auto-advance the viewer through the flat list every 3s.
+  useEffect(() => {
+    if (!slideshow || !active) return;
+    const t = setInterval(() => {
+      const idx = flat.findIndex((i) => i.path === active.path);
+      const next = flat[(idx + 1) % flat.length];
+      if (next) setActive(next);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [slideshow, active, flat]);
+
+  const startSlideshow = () => {
+    if (flat.length === 0) {
+      showToast("Nothing to play yet");
+      return;
+    }
+    setActive(flat[0]);
+    setSlideshow(true);
+  };
+
+  // Keep the filmstrip's active thumb in view when switching photos.
+  useEffect(() => {
+    if (!active || !filmstripRef.current) return;
+    const el = filmstripRef.current.querySelector<HTMLElement>("[data-active-thumb='true']");
+    el?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  }, [active]);
+
   if (!ready) return null;
 
   if (!room) {
@@ -147,7 +235,7 @@ function PrivateGallery() {
           <p className="mt-3 text-xs text-muted-foreground">
             Connect with your partner in Chats first. Your shared gallery is private to your room.
           </p>
-          <Link to="/hub" className="gold-btn mt-6 inline-block rounded-md px-5 py-2.5 text-sm">
+          <Link to="/hub" className="gold-btn mt-6 inline-block rounded-full px-5 py-2.5 text-sm">
             GO TO CHATS
           </Link>
         </div>
@@ -156,68 +244,55 @@ function PrivateGallery() {
     );
   }
 
-  const tabs = ["All", "Photos", "Videos", "Screenshots"];
-  const isVideo = (n: string) => /\.(mp4|mov|webm|m4v)$/i.test(n);
-  const filterItems = (items: GItem[]) =>
-    tab === "Videos" ? items.filter((i) => isVideo(i.name)) : tab === "Screenshots" ? [] : items.filter((i) => tab !== "Photos" || !isVideo(i.name));
+  const tabs = ["All", "Photos", "Videos", "Screenshots", "Favourites"];
+  const myName = getMyName() || "You";
+  const partnerName = (() => {
+    try {
+      return localStorage.getItem(`nealth_partner_${room}`) || "Partner";
+    } catch {
+      return "Partner";
+    }
+  })();
+  const creatorOf = (it: GItem) => (it.owner === myId ? myName : partnerName);
 
   return (
-    <div className="hub-screen-bg min-h-screen pb-28">
-      <div className="mx-auto max-w-2xl px-4 pt-4">
-        {/* Header */}
-        <header className="mb-4 flex items-center gap-3">
-          <button onClick={() => navigate({ to: "/hub" })} aria-label="Back" className="text-foreground">
-            <ArrowLeft className="h-5 w-5" strokeWidth={1.8} />
-          </button>
-          <h1 className="min-w-0 flex-1 truncate font-heading text-[19px] font-bold tracking-tight text-foreground">
-            Memory Vault
+    <div className="hub-screen-bg screen-in min-h-screen pb-28">
+      <div className="mx-auto max-w-2xl px-4 pt-5">
+        {/* Header — big title + two round glass buttons (reference layout).
+            Left button: AI Photo entry. Right button: vault access/manage. */}
+        <header className="mb-5 flex items-center gap-3">
+          <h1 className="min-w-0 flex-1 truncate font-heading text-[26px] font-bold tracking-tight text-foreground">
+            Gallery
           </h1>
-          <SlidersHorizontal className="h-5 w-5 text-foreground/80" strokeWidth={1.8} />
-          <Settings className="h-5 w-5 text-foreground/80" strokeWidth={1.8} />
-        </header>
-
-        {/* Connected bar */}
-        <div className="mb-4 flex items-center overflow-hidden rounded-xl border border-border bg-card">
-          <span className="flex-1 px-4 py-2.5 text-center text-[11px] font-semibold tracking-[0.08em] text-foreground">
-            SHARED WITH ({allowedCount}/{members.length || 5})
-          </span>
-          <span className="h-6 w-px bg-border" />
+          <button
+            onClick={startSlideshow}
+            aria-label="Start slideshow"
+            className="icon-btn press"
+          >
+            <Play className="h-5 w-5 text-primary" strokeWidth={1.9} />
+          </button>
+          <Link
+            to="/hub/ai-photo"
+            aria-label="AI Photo"
+            className="icon-btn press"
+          >
+            <Sparkles className="h-5 w-5 text-primary" strokeWidth={1.9} />
+          </Link>
           <button
             onClick={() => setManageOpen(true)}
-            className="flex-1 px-4 py-2.5 text-center text-[11px] font-semibold tracking-[0.08em] text-gold"
+            aria-label="Manage vault access"
+            className="icon-btn press"
           >
-            MANAGE
+            <SlidersHorizontal className="h-5 w-5" strokeWidth={1.9} />
           </button>
-        </div>
+        </header>
 
+        <p className="-mt-3 mb-4 text-[11px] font-medium tracking-wide text-muted-foreground">
+          Memory Vault · shared with {allowedCount}/{members.length || MAX_MEMBERS} people
+        </p>
 
-        {/* Connected people */}
-        <div className="mb-4 flex gap-4 overflow-x-auto [scrollbar-width:none]">
-          {[
-            { label: "You", items: mine },
-            { label: "Partner", items: partner },
-          ].map((p) => (
-            <div key={p.label} className="flex w-[58px] shrink-0 flex-col items-center gap-1.5">
-              <span className="ember-ring block">
-                {p.items[0] ? (
-                  <img
-                    src={p.items[0].url}
-                    alt={p.label}
-                    className="h-[52px] w-[52px] rounded-full border-2 border-background object-cover"
-                  />
-                ) : (
-                  <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border-2 border-background bg-secondary font-heading text-base font-semibold text-foreground">
-                    {p.label.charAt(0)}
-                  </span>
-                )}
-              </span>
-              <span className="w-full truncate text-center text-[11px] text-muted-foreground">{p.label}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Filter chips */}
-        <div className="mb-5 flex gap-2 overflow-x-auto [scrollbar-width:none]">
+        {/* Filter chips + add (existing actions, kept slim under the header) */}
+        <div className="mb-6 flex gap-2 overflow-x-auto [scrollbar-width:none]">
           {tabs.map((t) => (
             <button key={t} onClick={() => setTab(t)} data-active={tab === t} className="ember-chip">
               {t}
@@ -232,45 +307,238 @@ function PrivateGallery() {
           </button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={onUpload} />
         </div>
+
+        {/* Sort control */}
+        <div className="mb-5 flex items-center gap-2">
+          <span className="text-[11px] font-medium tracking-wide text-muted-foreground">Sort</span>
+          {(
+            [
+              { id: "newest", label: "Newest" },
+              { id: "oldest", label: "Oldest" },
+              { id: "name", label: "Name A–Z" },
+            ] as const
+          ).map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setSort(s.id)}
+              data-active={sort === s.id}
+              className="ember-chip"
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
         {error && <p className="mb-3 text-center text-xs text-primary">{error}</p>}
 
-        <Section
-          title="Today"
-          items={filterItems(mine)}
-          onTap={setActive}
-          onDelete={onDelete}
-          revealed={revealed}
-          onReveal={(p) => setRevealed((s) => new Set(s).add(p))}
-          empty="No uploads yet — tap ADD."
-        />
-        <div className="h-6" />
-        <Section
-          title="Yesterday"
-          items={filterItems(partner)}
-          onTap={setActive}
-          revealed={revealed}
-          onReveal={(p) => setRevealed((s) => new Set(s).add(p))}
-          empty="Nothing shared yet."
-        />
+        {/* Date-grouped grid (reference: 4 columns, ~8px gaps, 20px tiles) */}
+        {groups.length === 0 ? (
+          <p className="ember-panel px-4 py-8 text-center text-xs text-muted-foreground">
+            No uploads yet — tap ADD to put your first photo here.
+          </p>
+        ) : (
+          groups.map((g, gi) => (
+            <section
+              key={g.label}
+              className="rise-in mb-6"
+              style={{ animationDelay: `${Math.min(gi, 5) * 60}ms` }}
+            >
+              <h2 className="mb-2.5 text-[13px] font-medium tracking-wide text-muted-foreground">
+                {g.label}
+              </h2>
+              <div className="grid grid-cols-4 gap-2">
+                {g.items.map((it, idx) => {
+                  const locked = idx < 4 && !revealed.has(it.path);
+                  const video = isVideoName(it.name);
+                  return (
+                    <div key={it.path} className="relative">
+                      <button
+                        onClick={() =>
+                          locked
+                            ? setRevealed((s) => new Set(s).add(it.path))
+                            : setActive(it)
+                        }
+                        className={`relative aspect-square w-full overflow-hidden rounded-[20px] transition-transform duration-200 ease-out active:scale-[0.97] ${
+                          locked
+                            ? "border border-primary/50"
+                            : "border border-white/[0.06]"
+                        }`}
+                      >
+                        {video ? (
+                          <video
+                            src={it.url}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className={`h-full w-full object-cover ${locked ? "scale-110 blur-[14px] brightness-[0.55]" : ""}`}
+                          />
+                        ) : (
+                          <img
+                            src={it.url}
+                            alt={it.name}
+                            loading="lazy"
+                            className={`h-full w-full object-cover ${locked ? "scale-110 blur-[14px] brightness-[0.55]" : ""}`}
+                          />
+                        )}
+                        {locked ? (
+                          <span className="absolute inset-0 flex items-center justify-center">
+                            <Lock className="h-5 w-5 text-primary" />
+                          </span>
+                        ) : (
+                          video && (
+                            <span className="absolute bottom-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur">
+                              <Play className="h-2.5 w-2.5 fill-white" />
+                            </span>
+                          )
+                        )}
+                      </button>
+                      {it.owner === myId && !locked && (
+                        <button
+                          onClick={() => onDelete(it)}
+                          aria-label="Delete"
+                          className="press absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
       </div>
 
+      {/* Photo view — in-screen viewer cloned from the reference */}
       {active && (
-        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black/95 px-4">
-          <button onClick={() => setActive(null)} className="absolute right-4 top-4 text-gold" aria-label="Close">
-            <X className="h-7 w-7" />
-          </button>
-          <img src={active.url} alt={active.name} className="max-h-[75vh] max-w-full rounded-lg object-contain" />
-          <a
-            href={active.url}
-            download={active.name}
-            target="_blank"
-            rel="noreferrer"
-            className="gold-btn mt-5 flex items-center gap-2 rounded-md px-5 py-2 text-sm"
-          >
-            <Download className="h-4 w-4" /> DOWNLOAD
-          </a>
+        <div className="screen-in fixed inset-0 z-[60] overflow-y-auto bg-black">
+          <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 pb-6 pt-5">
+            {/* Top row: back + centered date pill + actions */}
+            <div className="relative mb-4 flex items-center">
+              <button
+                onClick={() => {
+                  setSlideshow(false);
+                  setActive(null);
+                }}
+                className="press flex items-center gap-0.5 text-[15px] font-medium text-white/90"
+              >
+                <ChevronLeft className="h-5 w-5" /> Gallery
+              </button>
+              <span className="absolute left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-white/[0.08] px-4 py-1.5 text-[12px] font-medium text-white/85 backdrop-blur-xl">
+                {pillDate(active.createdAt)}
+              </span>
+              <span className="ml-auto flex items-center gap-2">
+                <button
+                  onClick={() => toggleFav(active.path)}
+                  aria-label="Toggle favourite"
+                  className="icon-btn press"
+                >
+                  <Heart
+                    className={`h-[18px] w-[18px] ${favs.includes(active.path) ? "fill-rose-500 text-rose-500" : ""}`}
+                  />
+                </button>
+                {slideshow && (
+                  <button
+                    onClick={() => setSlideshow(false)}
+                    aria-label="Stop slideshow"
+                    className="icon-btn press"
+                  >
+                    <Pause className="h-[18px] w-[18px]" />
+                  </button>
+                )}
+                <a
+                  href={active.url}
+                  download={active.name}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Download"
+                  className="icon-btn press"
+                >
+                  <Download className="h-[18px] w-[18px]" />
+                </a>
+                {active.owner === myId && (
+                  <button
+                    onClick={() => onDelete(active)}
+                    aria-label="Delete"
+                    className="icon-btn press"
+                  >
+                    <Trash2 className="h-[18px] w-[18px]" />
+                  </button>
+                )}
+              </span>
+            </div>
+
+            {/* The photo — one huge rounded rectangle. Tapping it stops a
+                running slideshow. */}
+            {isVideoName(active.name) ? (
+              <video
+                src={active.url}
+                controls
+                autoPlay
+                playsInline
+                onClick={() => slideshow && setSlideshow(false)}
+                className="aspect-[4/5] max-h-[62vh] w-full rounded-[32px] bg-white/[0.03] object-cover"
+              />
+            ) : (
+              <img
+                src={active.url}
+                alt={active.name}
+                onClick={() => slideshow && setSlideshow(false)}
+                className="aspect-[4/5] max-h-[62vh] w-full rounded-[32px] bg-white/[0.03] object-cover"
+              />
+            )}
+            {slideshow && (
+              <p className="mt-3 text-center text-[11px] font-medium tracking-wide text-white/60">
+                ▶ Slideshow playing — tap the photo or ❚❚ to stop
+              </p>
+            )}
+
+            {/* Title + Created by */}
+            <h2 className="mt-5 text-center font-heading text-[26px] font-semibold italic leading-tight text-white">
+              {titleOf(active)}
+            </h2>
+            <div className="mt-2.5 flex items-center justify-center gap-2">
+              <span className="text-[12px] text-white/50">Created by</span>
+              <span className="flex items-center gap-1.5 rounded-full bg-white/[0.08] py-1 pl-1 pr-3 backdrop-blur">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary font-heading text-[10px] font-bold text-primary-foreground">
+                  {creatorOf(active).charAt(0).toUpperCase()}
+                </span>
+                <span className="text-[12px] font-medium text-white/90">{creatorOf(active)}</span>
+              </span>
+            </div>
+
+            {/* Filmstrip */}
+            <div
+              ref={filmstripRef}
+              className="mt-auto flex gap-2 overflow-x-auto pb-1 pt-6 [scrollbar-width:none]"
+            >
+              {flat.map((it) => {
+                const isActive = it.path === active.path;
+                return (
+                  <button
+                    key={it.path}
+                    data-active-thumb={isActive}
+                    onClick={() => setActive(it)}
+                    aria-label={titleOf(it)}
+                    className={`press relative h-16 w-[52px] shrink-0 overflow-hidden rounded-[14px] transition-all duration-200 ${
+                      isActive
+                        ? "ring-2 ring-white/90 ring-offset-2 ring-offset-black"
+                        : "opacity-55 hover:opacity-85"
+                    }`}
+                  >
+                    {isVideoName(it.name) ? (
+                      <video src={it.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                    ) : (
+                      <img src={it.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
+
       {manageOpen && (
         <ManageAccessSheet
           members={members}
@@ -279,77 +547,6 @@ function PrivateGallery() {
         />
       )}
       <BottomNav active="gallery" />
-
-    </div>
-  );
-}
-
-function Section({
-  title,
-  items,
-  onTap,
-  onDelete,
-  empty,
-  revealed,
-  onReveal,
-}: {
-  title?: string;
-  items: GItem[];
-  onTap: (i: GItem) => void;
-  onDelete?: (i: GItem) => void;
-  empty?: string;
-  revealed: Set<string>;
-  onReveal: (path: string) => void;
-}) {
-  return (
-    <div>
-      {title && (
-        <h2 className="mb-3 font-heading text-[15px] font-semibold tracking-tight text-foreground">{title}</h2>
-      )}
-      {items.length === 0 ? (
-        <p className="ember-panel px-4 py-6 text-center text-xs text-muted-foreground">
-          {empty ?? "No items yet."}
-        </p>
-      ) : (
-        <div className="grid grid-cols-4 gap-1.5">
-          {items.map((it, idx) => {
-            const locked = idx < 4 && !revealed.has(it.path);
-            return (
-              <div key={it.name} className="relative">
-                <button
-                  onClick={() => (locked ? onReveal(it.path) : onTap(it))}
-                  className={`relative aspect-square w-full overflow-hidden rounded-xl ${
-                    locked
-                      ? "border border-primary/60 shadow-[0_0_18px_-6px_rgba(255,46,63,0.8)]"
-                      : "border border-white/5"
-                  }`}
-                >
-                  <img
-                    src={it.url}
-                    alt={it.name}
-                    loading="lazy"
-                    className={`h-full w-full object-cover transition ${locked ? "scale-110 blur-[14px] brightness-[0.55]" : ""}`}
-                  />
-                  {locked && (
-                    <span className="absolute inset-0 flex items-center justify-center">
-                      <Lock className="h-5 w-5 text-primary drop-shadow-[0_0_8px_rgba(255,46,63,0.9)]" />
-                    </span>
-                  )}
-                </button>
-                {onDelete && !locked && (
-                  <button
-                    onClick={() => onDelete(it)}
-                    aria-label="Delete"
-                    className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-primary backdrop-blur"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
@@ -382,13 +579,13 @@ function ManageAccessSheet({
     <div className="fixed inset-0 z-[70] flex items-end bg-black/70 backdrop-blur-sm" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full rounded-t-3xl border-t border-border bg-[#0c0c0f] px-5 pb-8 pt-4"
+        className="premium-sheet animate-slide-up w-full rounded-t-[28px] border-t border-border px-5 pb-8 pt-4"
       >
         <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border" />
         <div className="mb-1 flex items-center gap-2">
           <ShieldCheck className="h-5 w-5 text-gold" />
           <h3 className="flex-1 font-heading text-[16px] font-semibold text-foreground">Vault Access</h3>
-          <button onClick={onClose} aria-label="Close" className="text-muted-foreground">
+          <button onClick={onClose} aria-label="Close" className="press flex h-9 w-9 items-center justify-center rounded-full bg-white/5 text-muted-foreground">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -417,7 +614,7 @@ function ManageAccessSheet({
               <button
                 onClick={() => remove(m.id)}
                 aria-label={`Remove ${m.name}`}
-                className="text-muted-foreground/70"
+                className="press text-muted-foreground/70"
               >
                 <Trash2 className="h-4 w-4" />
               </button>

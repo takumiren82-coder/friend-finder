@@ -5,7 +5,16 @@ export const NAME_KEY = "nealth_name";
 export const UID_KEY = "nealth_uid";
 
 function genId() {
-  return Math.random().toString(36).slice(2, 10);
+  // Crypto-strong randomness (Math.random is predictable — these ids act as
+  // the sender identity in rooms, so they should not be guessable).
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (const b of bytes) {
+    out += (b % 36).toString(36);
+    if (out.length >= 8) break;
+  }
+  return out.padEnd(8, "0").slice(0, 8);
 }
 
 export function getMyId(): string {

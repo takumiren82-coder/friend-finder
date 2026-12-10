@@ -15,15 +15,36 @@ import { Route as HubRouteImport } from './routes/hub'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
+import { Route as ApiAlafiRouteImport } from './routes/api/alafi'
+import { Route as ApiAlafiTtsRouteImport } from './routes/api/alafi-tts'
+import { Route as ApiLiveFeedRouteImport } from './routes/api/live-feed'
 import { Route as ArticleIdRouteImport } from './routes/article.$id'
 import { Route as HubIndexRouteImport } from './routes/hub.index'
 import { Route as HubAiPhotoRouteImport } from './routes/hub.ai-photo'
+import { Route as HubAlafiRouteImport } from './routes/hub.alafi'
+import { Route as HubCreateRouteImport } from './routes/hub.create'
+import { Route as HubExtrasRouteImport } from './routes/hub.extras'
+import { Route as HubFeedRouteImport } from './routes/hub.feed'
 import { Route as HubGalleryRouteImport } from './routes/hub.gallery'
+import { Route as HubNotificationsRouteImport } from './routes/hub.notifications'
+import { Route as HubProfileRouteImport } from './routes/hub.profile'
 import { Route as HubReelsRouteImport } from './routes/hub.reels'
+import { Route as HubSearchRouteImport } from './routes/hub.search'
+import { Route as HubSettingsRouteImport } from './routes/hub.settings'
 import { Route as HubStatusRouteImport } from './routes/hub.status'
 import { Route as HubWatchRouteImport } from './routes/hub.watch'
 import { Route as ReaderIdRouteImport } from './routes/reader.$id'
+import { Route as ApiDbQueryRouteImport } from './routes/api/db/query'
+import { Route as ApiFilesGetRouteImport } from './routes/api/files/get'
+import { Route as ApiFilesListRouteImport } from './routes/api/files/list'
+import { Route as ApiFilesRemoveRouteImport } from './routes/api/files/remove'
+import { Route as ApiFilesUploadRouteImport } from './routes/api/files/upload'
+import { Route as ApiRtPollRouteImport } from './routes/api/rt/poll'
+import { Route as ApiRtSendRouteImport } from './routes/api/rt/send'
+import { Route as ApiRtTrackRouteImport } from './routes/api/rt/track'
+import { Route as ApiRtUntrackRouteImport } from './routes/api/rt/untrack'
 import { Route as HubChatIdRouteImport } from './routes/hub.chat.$id'
+import { Route as HubUserHandleRouteImport } from './routes/hub.user.$handle'
 import { Route as HubWatchCodeRouteImport } from './routes/hub.watch_.$code'
 import { Route as ApiPublicBookIdRouteImport } from './routes/api/public/book.$id'
 
@@ -57,6 +78,21 @@ const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
   path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAlafiRoute = ApiAlafiRouteImport.update({
+  id: '/api/alafi',
+  path: '/api/alafi',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAlafiTtsRoute = ApiAlafiTtsRouteImport.update({
+  id: '/api/alafi-tts',
+  path: '/api/alafi-tts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLiveFeedRoute = ApiLiveFeedRouteImport.update({
+  id: '/api/live-feed',
+  path: '/api/live-feed',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ArticleIdRoute = ArticleIdRouteImport.update({
   id: '/article/$id',
   path: '/article/$id',
@@ -72,14 +108,54 @@ const HubAiPhotoRoute = HubAiPhotoRouteImport.update({
   path: '/ai-photo',
   getParentRoute: () => HubRoute,
 } as any)
+const HubAlafiRoute = HubAlafiRouteImport.update({
+  id: '/alafi',
+  path: '/alafi',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubCreateRoute = HubCreateRouteImport.update({
+  id: '/create',
+  path: '/create',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubExtrasRoute = HubExtrasRouteImport.update({
+  id: '/extras',
+  path: '/extras',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubFeedRoute = HubFeedRouteImport.update({
+  id: '/feed',
+  path: '/feed',
+  getParentRoute: () => HubRoute,
+} as any)
 const HubGalleryRoute = HubGalleryRouteImport.update({
   id: '/gallery',
   path: '/gallery',
   getParentRoute: () => HubRoute,
 } as any)
+const HubNotificationsRoute = HubNotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubProfileRoute = HubProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => HubRoute,
+} as any)
 const HubReelsRoute = HubReelsRouteImport.update({
   id: '/reels',
   path: '/reels',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubSearchRoute = HubSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubSettingsRoute = HubSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => HubRoute,
 } as any)
 const HubStatusRoute = HubStatusRouteImport.update({
@@ -97,9 +173,59 @@ const ReaderIdRoute = ReaderIdRouteImport.update({
   path: '/reader/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDbQueryRoute = ApiDbQueryRouteImport.update({
+  id: '/api/db/query',
+  path: '/api/db/query',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFilesGetRoute = ApiFilesGetRouteImport.update({
+  id: '/api/files/get',
+  path: '/api/files/get',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFilesListRoute = ApiFilesListRouteImport.update({
+  id: '/api/files/list',
+  path: '/api/files/list',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFilesRemoveRoute = ApiFilesRemoveRouteImport.update({
+  id: '/api/files/remove',
+  path: '/api/files/remove',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiFilesUploadRoute = ApiFilesUploadRouteImport.update({
+  id: '/api/files/upload',
+  path: '/api/files/upload',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRtPollRoute = ApiRtPollRouteImport.update({
+  id: '/api/rt/poll',
+  path: '/api/rt/poll',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRtSendRoute = ApiRtSendRouteImport.update({
+  id: '/api/rt/send',
+  path: '/api/rt/send',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRtTrackRoute = ApiRtTrackRouteImport.update({
+  id: '/api/rt/track',
+  path: '/api/rt/track',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRtUntrackRoute = ApiRtUntrackRouteImport.update({
+  id: '/api/rt/untrack',
+  path: '/api/rt/untrack',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const HubChatIdRoute = HubChatIdRouteImport.update({
   id: '/chat/$id',
   path: '/chat/$id',
+  getParentRoute: () => HubRoute,
+} as any)
+const HubUserHandleRoute = HubUserHandleRouteImport.update({
+  id: '/user/$handle',
+  path: '/user/$handle',
   getParentRoute: () => HubRoute,
 } as any)
 const HubWatchCodeRoute = HubWatchCodeRouteImport.update({
@@ -120,15 +246,36 @@ export interface FileRoutesByFullPath {
   '/library': typeof LibraryRoute
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/alafi': typeof ApiAlafiRoute
+  '/api/alafi-tts': typeof ApiAlafiTtsRoute
+  '/api/live-feed': typeof ApiLiveFeedRoute
   '/article/$id': typeof ArticleIdRoute
   '/hub/ai-photo': typeof HubAiPhotoRoute
+  '/hub/alafi': typeof HubAlafiRoute
+  '/hub/create': typeof HubCreateRoute
+  '/hub/extras': typeof HubExtrasRoute
+  '/hub/feed': typeof HubFeedRoute
   '/hub/gallery': typeof HubGalleryRoute
+  '/hub/notifications': typeof HubNotificationsRoute
+  '/hub/profile': typeof HubProfileRoute
   '/hub/reels': typeof HubReelsRoute
+  '/hub/search': typeof HubSearchRoute
+  '/hub/settings': typeof HubSettingsRoute
   '/hub/status': typeof HubStatusRoute
   '/hub/watch': typeof HubWatchRoute
   '/reader/$id': typeof ReaderIdRoute
   '/hub/': typeof HubIndexRoute
+  '/api/db/query': typeof ApiDbQueryRoute
+  '/api/files/get': typeof ApiFilesGetRoute
+  '/api/files/list': typeof ApiFilesListRoute
+  '/api/files/remove': typeof ApiFilesRemoveRoute
+  '/api/files/upload': typeof ApiFilesUploadRoute
+  '/api/rt/poll': typeof ApiRtPollRoute
+  '/api/rt/send': typeof ApiRtSendRoute
+  '/api/rt/track': typeof ApiRtTrackRoute
+  '/api/rt/untrack': typeof ApiRtUntrackRoute
   '/hub/chat/$id': typeof HubChatIdRoute
+  '/hub/user/$handle': typeof HubUserHandleRoute
   '/hub/watch/$code': typeof HubWatchCodeRoute
   '/api/public/book/$id': typeof ApiPublicBookIdRoute
 }
@@ -138,15 +285,36 @@ export interface FileRoutesByTo {
   '/library': typeof LibraryRoute
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/alafi': typeof ApiAlafiRoute
+  '/api/alafi-tts': typeof ApiAlafiTtsRoute
+  '/api/live-feed': typeof ApiLiveFeedRoute
   '/article/$id': typeof ArticleIdRoute
   '/hub/ai-photo': typeof HubAiPhotoRoute
+  '/hub/alafi': typeof HubAlafiRoute
+  '/hub/create': typeof HubCreateRoute
+  '/hub/extras': typeof HubExtrasRoute
+  '/hub/feed': typeof HubFeedRoute
   '/hub/gallery': typeof HubGalleryRoute
+  '/hub/notifications': typeof HubNotificationsRoute
+  '/hub/profile': typeof HubProfileRoute
   '/hub/reels': typeof HubReelsRoute
+  '/hub/search': typeof HubSearchRoute
+  '/hub/settings': typeof HubSettingsRoute
   '/hub/status': typeof HubStatusRoute
   '/hub/watch': typeof HubWatchRoute
   '/reader/$id': typeof ReaderIdRoute
   '/hub': typeof HubIndexRoute
+  '/api/db/query': typeof ApiDbQueryRoute
+  '/api/files/get': typeof ApiFilesGetRoute
+  '/api/files/list': typeof ApiFilesListRoute
+  '/api/files/remove': typeof ApiFilesRemoveRoute
+  '/api/files/upload': typeof ApiFilesUploadRoute
+  '/api/rt/poll': typeof ApiRtPollRoute
+  '/api/rt/send': typeof ApiRtSendRoute
+  '/api/rt/track': typeof ApiRtTrackRoute
+  '/api/rt/untrack': typeof ApiRtUntrackRoute
   '/hub/chat/$id': typeof HubChatIdRoute
+  '/hub/user/$handle': typeof HubUserHandleRoute
   '/hub/watch/$code': typeof HubWatchCodeRoute
   '/api/public/book/$id': typeof ApiPublicBookIdRoute
 }
@@ -158,15 +326,36 @@ export interface FileRoutesById {
   '/library': typeof LibraryRoute
   '/profile': typeof ProfileRoute
   '/sitemap.xml': typeof SitemapDotxmlRoute
+  '/api/alafi': typeof ApiAlafiRoute
+  '/api/alafi-tts': typeof ApiAlafiTtsRoute
+  '/api/live-feed': typeof ApiLiveFeedRoute
   '/article/$id': typeof ArticleIdRoute
   '/hub/ai-photo': typeof HubAiPhotoRoute
+  '/hub/alafi': typeof HubAlafiRoute
+  '/hub/create': typeof HubCreateRoute
+  '/hub/extras': typeof HubExtrasRoute
+  '/hub/feed': typeof HubFeedRoute
   '/hub/gallery': typeof HubGalleryRoute
+  '/hub/notifications': typeof HubNotificationsRoute
+  '/hub/profile': typeof HubProfileRoute
   '/hub/reels': typeof HubReelsRoute
+  '/hub/search': typeof HubSearchRoute
+  '/hub/settings': typeof HubSettingsRoute
   '/hub/status': typeof HubStatusRoute
   '/hub/watch': typeof HubWatchRoute
   '/reader/$id': typeof ReaderIdRoute
   '/hub/': typeof HubIndexRoute
+  '/api/db/query': typeof ApiDbQueryRoute
+  '/api/files/get': typeof ApiFilesGetRoute
+  '/api/files/list': typeof ApiFilesListRoute
+  '/api/files/remove': typeof ApiFilesRemoveRoute
+  '/api/files/upload': typeof ApiFilesUploadRoute
+  '/api/rt/poll': typeof ApiRtPollRoute
+  '/api/rt/send': typeof ApiRtSendRoute
+  '/api/rt/track': typeof ApiRtTrackRoute
+  '/api/rt/untrack': typeof ApiRtUntrackRoute
   '/hub/chat/$id': typeof HubChatIdRoute
+  '/hub/user/$handle': typeof HubUserHandleRoute
   '/hub/watch_/$code': typeof HubWatchCodeRoute
   '/api/public/book/$id': typeof ApiPublicBookIdRoute
 }
@@ -179,15 +368,36 @@ export interface FileRouteTypes {
     | '/library'
     | '/profile'
     | '/sitemap.xml'
+    | '/api/alafi'
+    | '/api/alafi-tts'
+    | '/api/live-feed'
     | '/article/$id'
     | '/hub/ai-photo'
+    | '/hub/alafi'
+    | '/hub/create'
+    | '/hub/extras'
+    | '/hub/feed'
     | '/hub/gallery'
+    | '/hub/notifications'
+    | '/hub/profile'
     | '/hub/reels'
+    | '/hub/search'
+    | '/hub/settings'
     | '/hub/status'
     | '/hub/watch'
     | '/reader/$id'
     | '/hub/'
+    | '/api/db/query'
+    | '/api/files/get'
+    | '/api/files/list'
+    | '/api/files/remove'
+    | '/api/files/upload'
+    | '/api/rt/poll'
+    | '/api/rt/send'
+    | '/api/rt/track'
+    | '/api/rt/untrack'
     | '/hub/chat/$id'
+    | '/hub/user/$handle'
     | '/hub/watch/$code'
     | '/api/public/book/$id'
   fileRoutesByTo: FileRoutesByTo
@@ -197,15 +407,36 @@ export interface FileRouteTypes {
     | '/library'
     | '/profile'
     | '/sitemap.xml'
+    | '/api/alafi'
+    | '/api/alafi-tts'
+    | '/api/live-feed'
     | '/article/$id'
     | '/hub/ai-photo'
+    | '/hub/alafi'
+    | '/hub/create'
+    | '/hub/extras'
+    | '/hub/feed'
     | '/hub/gallery'
+    | '/hub/notifications'
+    | '/hub/profile'
     | '/hub/reels'
+    | '/hub/search'
+    | '/hub/settings'
     | '/hub/status'
     | '/hub/watch'
     | '/reader/$id'
     | '/hub'
+    | '/api/db/query'
+    | '/api/files/get'
+    | '/api/files/list'
+    | '/api/files/remove'
+    | '/api/files/upload'
+    | '/api/rt/poll'
+    | '/api/rt/send'
+    | '/api/rt/track'
+    | '/api/rt/untrack'
     | '/hub/chat/$id'
+    | '/hub/user/$handle'
     | '/hub/watch/$code'
     | '/api/public/book/$id'
   id:
@@ -216,15 +447,36 @@ export interface FileRouteTypes {
     | '/library'
     | '/profile'
     | '/sitemap.xml'
+    | '/api/alafi'
+    | '/api/alafi-tts'
+    | '/api/live-feed'
     | '/article/$id'
     | '/hub/ai-photo'
+    | '/hub/alafi'
+    | '/hub/create'
+    | '/hub/extras'
+    | '/hub/feed'
     | '/hub/gallery'
+    | '/hub/notifications'
+    | '/hub/profile'
     | '/hub/reels'
+    | '/hub/search'
+    | '/hub/settings'
     | '/hub/status'
     | '/hub/watch'
     | '/reader/$id'
     | '/hub/'
+    | '/api/db/query'
+    | '/api/files/get'
+    | '/api/files/list'
+    | '/api/files/remove'
+    | '/api/files/upload'
+    | '/api/rt/poll'
+    | '/api/rt/send'
+    | '/api/rt/track'
+    | '/api/rt/untrack'
     | '/hub/chat/$id'
+    | '/hub/user/$handle'
     | '/hub/watch_/$code'
     | '/api/public/book/$id'
   fileRoutesById: FileRoutesById
@@ -236,8 +488,20 @@ export interface RootRouteChildren {
   LibraryRoute: typeof LibraryRoute
   ProfileRoute: typeof ProfileRoute
   SitemapDotxmlRoute: typeof SitemapDotxmlRoute
+  ApiAlafiRoute: typeof ApiAlafiRoute
+  ApiAlafiTtsRoute: typeof ApiAlafiTtsRoute
+  ApiLiveFeedRoute: typeof ApiLiveFeedRoute
   ArticleIdRoute: typeof ArticleIdRoute
   ReaderIdRoute: typeof ReaderIdRoute
+  ApiDbQueryRoute: typeof ApiDbQueryRoute
+  ApiFilesGetRoute: typeof ApiFilesGetRoute
+  ApiFilesListRoute: typeof ApiFilesListRoute
+  ApiFilesRemoveRoute: typeof ApiFilesRemoveRoute
+  ApiFilesUploadRoute: typeof ApiFilesUploadRoute
+  ApiRtPollRoute: typeof ApiRtPollRoute
+  ApiRtSendRoute: typeof ApiRtSendRoute
+  ApiRtTrackRoute: typeof ApiRtTrackRoute
+  ApiRtUntrackRoute: typeof ApiRtUntrackRoute
   ApiPublicBookIdRoute: typeof ApiPublicBookIdRoute
 }
 
@@ -285,6 +549,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/alafi': {
+      id: '/api/alafi'
+      path: '/api/alafi'
+      fullPath: '/api/alafi'
+      preLoaderRoute: typeof ApiAlafiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/alafi-tts': {
+      id: '/api/alafi-tts'
+      path: '/api/alafi-tts'
+      fullPath: '/api/alafi-tts'
+      preLoaderRoute: typeof ApiAlafiTtsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/live-feed': {
+      id: '/api/live-feed'
+      path: '/api/live-feed'
+      fullPath: '/api/live-feed'
+      preLoaderRoute: typeof ApiLiveFeedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/article/$id': {
       id: '/article/$id'
       path: '/article/$id'
@@ -306,6 +591,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HubAiPhotoRouteImport
       parentRoute: typeof HubRoute
     }
+    '/hub/alafi': {
+      id: '/hub/alafi'
+      path: '/alafi'
+      fullPath: '/hub/alafi'
+      preLoaderRoute: typeof HubAlafiRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/create': {
+      id: '/hub/create'
+      path: '/create'
+      fullPath: '/hub/create'
+      preLoaderRoute: typeof HubCreateRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/extras': {
+      id: '/hub/extras'
+      path: '/extras'
+      fullPath: '/hub/extras'
+      preLoaderRoute: typeof HubExtrasRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/feed': {
+      id: '/hub/feed'
+      path: '/feed'
+      fullPath: '/hub/feed'
+      preLoaderRoute: typeof HubFeedRouteImport
+      parentRoute: typeof HubRoute
+    }
     '/hub/gallery': {
       id: '/hub/gallery'
       path: '/gallery'
@@ -313,11 +626,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HubGalleryRouteImport
       parentRoute: typeof HubRoute
     }
+    '/hub/notifications': {
+      id: '/hub/notifications'
+      path: '/notifications'
+      fullPath: '/hub/notifications'
+      preLoaderRoute: typeof HubNotificationsRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/profile': {
+      id: '/hub/profile'
+      path: '/profile'
+      fullPath: '/hub/profile'
+      preLoaderRoute: typeof HubProfileRouteImport
+      parentRoute: typeof HubRoute
+    }
     '/hub/reels': {
       id: '/hub/reels'
       path: '/reels'
       fullPath: '/hub/reels'
       preLoaderRoute: typeof HubReelsRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/search': {
+      id: '/hub/search'
+      path: '/search'
+      fullPath: '/hub/search'
+      preLoaderRoute: typeof HubSearchRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/settings': {
+      id: '/hub/settings'
+      path: '/settings'
+      fullPath: '/hub/settings'
+      preLoaderRoute: typeof HubSettingsRouteImport
       parentRoute: typeof HubRoute
     }
     '/hub/status': {
@@ -341,11 +682,81 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ReaderIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/db/query': {
+      id: '/api/db/query'
+      path: '/api/db/query'
+      fullPath: '/api/db/query'
+      preLoaderRoute: typeof ApiDbQueryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/files/get': {
+      id: '/api/files/get'
+      path: '/api/files/get'
+      fullPath: '/api/files/get'
+      preLoaderRoute: typeof ApiFilesGetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/files/list': {
+      id: '/api/files/list'
+      path: '/api/files/list'
+      fullPath: '/api/files/list'
+      preLoaderRoute: typeof ApiFilesListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/files/remove': {
+      id: '/api/files/remove'
+      path: '/api/files/remove'
+      fullPath: '/api/files/remove'
+      preLoaderRoute: typeof ApiFilesRemoveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/files/upload': {
+      id: '/api/files/upload'
+      path: '/api/files/upload'
+      fullPath: '/api/files/upload'
+      preLoaderRoute: typeof ApiFilesUploadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/rt/poll': {
+      id: '/api/rt/poll'
+      path: '/api/rt/poll'
+      fullPath: '/api/rt/poll'
+      preLoaderRoute: typeof ApiRtPollRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/rt/send': {
+      id: '/api/rt/send'
+      path: '/api/rt/send'
+      fullPath: '/api/rt/send'
+      preLoaderRoute: typeof ApiRtSendRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/rt/track': {
+      id: '/api/rt/track'
+      path: '/api/rt/track'
+      fullPath: '/api/rt/track'
+      preLoaderRoute: typeof ApiRtTrackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/rt/untrack': {
+      id: '/api/rt/untrack'
+      path: '/api/rt/untrack'
+      fullPath: '/api/rt/untrack'
+      preLoaderRoute: typeof ApiRtUntrackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/hub/chat/$id': {
       id: '/hub/chat/$id'
       path: '/chat/$id'
       fullPath: '/hub/chat/$id'
       preLoaderRoute: typeof HubChatIdRouteImport
+      parentRoute: typeof HubRoute
+    }
+    '/hub/user/$handle': {
+      id: '/hub/user/$handle'
+      path: '/user/$handle'
+      fullPath: '/hub/user/$handle'
+      preLoaderRoute: typeof HubUserHandleRouteImport
       parentRoute: typeof HubRoute
     }
     '/hub/watch_/$code': {
@@ -367,23 +778,41 @@ declare module '@tanstack/react-router' {
 
 interface HubRouteChildren {
   HubAiPhotoRoute: typeof HubAiPhotoRoute
+  HubAlafiRoute: typeof HubAlafiRoute
+  HubCreateRoute: typeof HubCreateRoute
+  HubExtrasRoute: typeof HubExtrasRoute
+  HubFeedRoute: typeof HubFeedRoute
   HubGalleryRoute: typeof HubGalleryRoute
+  HubNotificationsRoute: typeof HubNotificationsRoute
+  HubProfileRoute: typeof HubProfileRoute
   HubReelsRoute: typeof HubReelsRoute
+  HubSearchRoute: typeof HubSearchRoute
+  HubSettingsRoute: typeof HubSettingsRoute
   HubStatusRoute: typeof HubStatusRoute
   HubWatchRoute: typeof HubWatchRoute
   HubIndexRoute: typeof HubIndexRoute
   HubChatIdRoute: typeof HubChatIdRoute
+  HubUserHandleRoute: typeof HubUserHandleRoute
   HubWatchCodeRoute: typeof HubWatchCodeRoute
 }
 
 const HubRouteChildren: HubRouteChildren = {
   HubAiPhotoRoute: HubAiPhotoRoute,
+  HubAlafiRoute: HubAlafiRoute,
+  HubCreateRoute: HubCreateRoute,
+  HubExtrasRoute: HubExtrasRoute,
+  HubFeedRoute: HubFeedRoute,
   HubGalleryRoute: HubGalleryRoute,
+  HubNotificationsRoute: HubNotificationsRoute,
+  HubProfileRoute: HubProfileRoute,
   HubReelsRoute: HubReelsRoute,
+  HubSearchRoute: HubSearchRoute,
+  HubSettingsRoute: HubSettingsRoute,
   HubStatusRoute: HubStatusRoute,
   HubWatchRoute: HubWatchRoute,
   HubIndexRoute: HubIndexRoute,
   HubChatIdRoute: HubChatIdRoute,
+  HubUserHandleRoute: HubUserHandleRoute,
   HubWatchCodeRoute: HubWatchCodeRoute,
 }
 
@@ -396,8 +825,20 @@ const rootRouteChildren: RootRouteChildren = {
   LibraryRoute: LibraryRoute,
   ProfileRoute: ProfileRoute,
   SitemapDotxmlRoute: SitemapDotxmlRoute,
+  ApiAlafiRoute: ApiAlafiRoute,
+  ApiAlafiTtsRoute: ApiAlafiTtsRoute,
+  ApiLiveFeedRoute: ApiLiveFeedRoute,
   ArticleIdRoute: ArticleIdRoute,
   ReaderIdRoute: ReaderIdRoute,
+  ApiDbQueryRoute: ApiDbQueryRoute,
+  ApiFilesGetRoute: ApiFilesGetRoute,
+  ApiFilesListRoute: ApiFilesListRoute,
+  ApiFilesRemoveRoute: ApiFilesRemoveRoute,
+  ApiFilesUploadRoute: ApiFilesUploadRoute,
+  ApiRtPollRoute: ApiRtPollRoute,
+  ApiRtSendRoute: ApiRtSendRoute,
+  ApiRtTrackRoute: ApiRtTrackRoute,
+  ApiRtUntrackRoute: ApiRtUntrackRoute,
   ApiPublicBookIdRoute: ApiPublicBookIdRoute,
 }
 export const routeTree = rootRouteImport

@@ -3,7 +3,7 @@ import { ArrowLeft, Heart, Pencil, Send, List } from "lucide-react";
 import { useState } from "react";
 import { getArticle } from "@/data/articles";
 import { PrivateHubTransition } from "@/components/PrivateHubTransition";
-import { supabase } from "@/lib/supabase";
+import { verifyPassportFirst, verifyPassportBoth } from "@/lib/passport-local";
 import { useAccess } from "@/lib/access-context";
 
 export const Route = createFileRoute("/article/$id")({
@@ -37,7 +37,7 @@ function ArticleDetail() {
     // Verify the first password via a security-definer RPC. This does NOT
     // require anon SELECT access on the `passwords` table, so RLS can stay
     // locked down and passwords are never exposed to the client.
-    const { data } = await supabase.rpc("verify_passport_first", { code: first });
+    const data = await verifyPassportFirst(first);
     if (data === true) {
       setShowSecond(true);
     }
@@ -49,10 +49,7 @@ function ArticleDetail() {
     const second = password.trim();
     if (!first || !second) return;
     // Grant access ONLY when BOTH passwords match the same row in Supabase.
-    const { data } = await supabase.rpc("verify_passport_both", {
-      code1: first,
-      code2: second,
-    });
+    const data = await verifyPassportBoth(first, second);
     if (data === true) {
       grantAccess();
       setEntering(true);
@@ -66,7 +63,7 @@ function ArticleDetail() {
       <div className="mx-auto max-w-2xl px-5 pb-16 pt-5">
         <Link
           to="/"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#c9a84c] text-[#c9a84c]"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#14b8a6] text-[#14b8a6]"
           aria-label="Back"
         >
           <ArrowLeft className="h-5 w-5" />
@@ -90,21 +87,21 @@ function ArticleDetail() {
         {/* Reader Reflections */}
         <section className="mt-10">
           <div className="flex items-center gap-3">
-            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#c9a84c]" />
+            <span className="h-px flex-1 bg-gradient-to-r from-transparent to-[#14b8a6]" />
             <span className="font-heading text-sm font-semibold tracking-[0.2em] text-[#9a7d2e]">
               READER REFLECTIONS
             </span>
-            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#c9a84c]" />
+            <span className="h-px flex-1 bg-gradient-to-l from-transparent to-[#14b8a6]" />
           </div>
 
-          <div className="mt-5 rounded-lg border border-[#c9a84c]/50 bg-[#faf6ec] p-4">
+          <div className="mt-5 rounded-lg border border-[#14b8a6]/50 bg-[#faf6ec] p-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
               <textarea
                 value={thoughts}
                 onChange={(e) => setThoughts(e.target.value)}
                 placeholder="Share your thoughts..."
                 rows={3}
-                className="w-full resize-none rounded-md border border-[#c9a84c]/60 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-[#c9a84c]"
+                className="w-full resize-none rounded-md border border-[#14b8a6]/60 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-[#14b8a6]"
               />
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-1">
                 <ReflectBtn icon={<Send className="h-3.5 w-3.5" />} label="SUBMIT" onClick={() => setThoughts("")} />
@@ -121,11 +118,11 @@ function ArticleDetail() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your final password..."
-                  className="flex-1 rounded-md border border-[#c9a84c]/60 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-[#c9a84c]"
+                  className="flex-1 rounded-md border border-[#14b8a6]/60 bg-white px-3 py-2 text-sm text-neutral-800 outline-none focus:border-[#14b8a6]"
                 />
                 <button
                   onClick={handleValidate}
-                  className="rounded-md border border-[#c9a84c] bg-[#1a1a1a] px-5 py-2 font-heading text-sm tracking-wide text-[#c9a84c] transition-colors hover:bg-[#c9a84c] hover:text-[#1a1a1a]"
+                  className="rounded-md border border-[#14b8a6] bg-[#1a1a1a] px-5 py-2 font-heading text-sm tracking-wide text-[#14b8a6] transition-colors hover:bg-[#14b8a6] hover:text-[#1a1a1a]"
                 >
                   VALIDATE
                 </button>
@@ -150,7 +147,7 @@ function ReflectBtn({
   return (
     <button
       onClick={onClick}
-      className="flex items-center justify-between gap-2 rounded-md border border-[#c9a84c] bg-[#1a1a1a] px-3 py-2 font-heading text-[11px] tracking-wide text-[#c9a84c] transition-colors hover:bg-[#c9a84c] hover:text-[#1a1a1a]"
+      className="flex items-center justify-between gap-2 rounded-md border border-[#14b8a6] bg-[#1a1a1a] px-3 py-2 font-heading text-[11px] tracking-wide text-[#14b8a6] transition-colors hover:bg-[#14b8a6] hover:text-[#1a1a1a]"
     >
       <span className="truncate">{label}</span>
       {icon}

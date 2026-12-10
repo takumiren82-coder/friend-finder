@@ -25,7 +25,7 @@ export function ViewersLikes({
   const list = tab === "views" ? rows : likes;
 
   return (
-    <div className="fixed inset-0 z-[94] flex flex-col bg-[#050506]">
+    <div className="hub-screen-bg screen-in fixed inset-0 z-[94] flex flex-col">
       <header className="flex items-center gap-3 px-4 py-4">
         <button onClick={onBack} aria-label="Back" className="text-foreground">
           <ChevronLeft className="h-5 w-5" />

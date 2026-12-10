@@ -27,6 +27,11 @@ export const FILTERS: Filter[] = [
   { id: "vivid",    name: "Vivid",     css: "brightness(1.05) contrast(1.1) saturate(1.2)" },
   { id: "studio",   name: "Studio",    css: "brightness(1.06) contrast(1.08) saturate(1.06)" },
   { id: "hd",       name: "HD",        css: "brightness(1.03) contrast(1.12) saturate(1.08)" },
+  { id: "mono",     name: "Mono",      css: "grayscale(1) contrast(1.08)" },
+  { id: "vintage",  name: "Vintage",   css: "sepia(0.45) contrast(0.98) brightness(1.04) saturate(0.9)" },
+  { id: "noir",     name: "Noir",      css: "grayscale(1) contrast(1.28) brightness(0.96)" },
+  { id: "sunset",   name: "Sunset",    css: "sepia(0.25) saturate(1.3) hue-rotate(-12deg) brightness(1.05)" },
+  { id: "dreamy",   name: "Dreamy",    css: "brightness(1.1) saturate(1.15) blur(0.4px) hue-rotate(6deg)" },
 ];
 
 export const filterById = (id?: string) => FILTERS.find((f) => f.id === id) ?? FILTERS[0];

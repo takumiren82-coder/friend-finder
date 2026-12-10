@@ -5,13 +5,26 @@ import { useAccess } from "@/lib/access-context";
 export function PanicButton() {
   const navigate = useNavigate();
   const { revokeAccess } = useAccess();
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
+    try {
+      const raw = localStorage.getItem("nealth_panic_pos");
+      if (raw) return JSON.parse(raw) as { x: number; y: number };
+    } catch {
+      /* ignore */
+    }
+    return { x: 0, y: 0 };
+  });
   const dragging = useRef(false);
   const moved = useRef(false);
   const start = useRef({ x: 0, y: 0, px: 0, py: 0 });
+  const posRef = useRef(pos);
+  posRef.current = pos;
 
   useEffect(() => {
-    setPos({ x: window.innerWidth - 90, y: window.innerHeight - 170 });
+    if (pos.x === 0 && pos.y === 0) {
+      setPos({ x: window.innerWidth - 90, y: window.innerHeight - 170 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -30,6 +43,13 @@ export function PanicButton() {
       if (dragging.current && !moved.current) {
         revokeAccess();
         navigate({ to: "/" });
+      } else if (dragging.current && moved.current) {
+        // Persist the dragged position so it stays where the user left it.
+        try {
+          localStorage.setItem("nealth_panic_pos", JSON.stringify(posRef.current));
+        } catch {
+          /* ignore */
+        }
       }
       dragging.current = false;
     };
@@ -56,12 +76,24 @@ export function PanicButton() {
       aria-label="Panic alert"
       onMouseDown={(e) => onDown(e.clientX, e.clientY)}
       onTouchStart={(e) => onDown(e.touches[0].clientX, e.touches[0].clientY)}
-      style={{ left: pos.x, top: pos.y }}
-      className="fixed z-50 flex h-14 w-14 touch-none select-none flex-col items-center justify-center rounded-full text-center shadow-[0_8px_24px_-6px_rgba(255,46,63,0.7)]"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        // Theme-adaptive: the ring and outer glow take the active theme's
+        // accent (violet on Default, purple on Purple Premium, pink on
+        // Pink Premium) while the emergency-red core stays recognisable.
+        boxShadow:
+          "0 8px 24px -6px rgba(255,46,63,0.7), 0 0 0 2px var(--gold), 0 0 22px -2px var(--gold)",
+      }}
+      className="fixed z-50 flex h-14 w-14 touch-none select-none flex-col items-center justify-center rounded-full text-center"
     >
       <span
         className="absolute inset-0 rounded-full"
         style={{ background: "linear-gradient(135deg, #ff2e3f 0%, #d31220 100%)" }}
+      />
+      <span
+        className="pointer-events-none absolute -inset-1 rounded-full opacity-25"
+        style={{ background: "radial-gradient(circle, var(--gold) 0%, transparent 70%)" }}
       />
       <span className="relative z-10 font-heading text-[8.5px] font-extrabold leading-tight tracking-wide text-white">
         PANIC

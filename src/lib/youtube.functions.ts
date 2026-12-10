@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { serverFnRateLimitOk } from "./ratelimit";
 
 // Real YouTube search via YouTube's public innertube endpoint (same one the
 // youtube.com web player uses). No API key/quota required, works from the
@@ -52,6 +53,9 @@ function collectVideos(node: unknown, out: YtVideo[]) {
 export const searchYouTube = createServerFn({ method: "POST" })
   .inputValidator((data) => z.object({ q: z.string().min(1).max(120) }).parse(data))
   .handler(async ({ data }): Promise<{ videos: YtVideo[]; error?: string }> => {
+    if (!(await serverFnRateLimitOk("youtube", 60))) {
+      return { videos: [], error: "Too many requests. Please try again in a moment." };
+    }
     try {
       const res = await fetch(
         `https://www.youtube.com/youtubei/v1/search?key=${INNERTUBE_KEY}&prettyPrint=false`,
@@ -82,13 +86,24 @@ export const searchYouTube = createServerFn({ method: "POST" })
       const videos = out.filter((v) => (seen.has(v.id) ? false : (seen.add(v.id), true)));
       return { videos: videos.slice(0, 20) };
     } catch (e) {
-      return { videos: [], error: e instanceof Error ? e.message : "Search unavailable" };
+      console.error("[youtube] search failed:", e instanceof Error ? e.message : e);
+      return { videos: [], error: "Search unavailable" };
     }
   });
 
 export const youtubeMeta = createServerFn({ method: "POST" })
-  .inputValidator((data) => z.object({ id: z.string().min(5).max(20) }).parse(data))
+  .inputValidator((data) =>
+    z
+      .object({
+        // YouTube ids are [A-Za-z0-9_-] only. The id is interpolated into a
+        // URL, so anything else (e.g. "&", "#") could smuggle extra query
+        // params into the oEmbed request.
+        id: z.string().regex(/^[A-Za-z0-9_-]{5,20}$/),
+      })
+      .parse(data),
+  )
   .handler(async ({ data }): Promise<{ video: YtVideo | null }> => {
+    if (!(await serverFnRateLimitOk("youtube", 60))) return { video: null };
     try {
       const res = await fetch(
         `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${data.id}&format=json`,

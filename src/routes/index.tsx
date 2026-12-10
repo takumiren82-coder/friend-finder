@@ -74,18 +74,18 @@ function Home() {
   if (bypass) return null;
 
   return (
-    <div className="relative min-h-screen bg-[#0a0a0f] pb-24 font-body text-neutral-100">
+    <div className="relative min-h-screen bg-[#04211d] pb-24 font-body text-neutral-100">
       {searchOpen && <PassportSearch onClose={() => setSearchOpen(false)} />}
 
       {/* Header */}
       <header className="relative z-10 flex items-center justify-between px-4 pt-4">
-        <button aria-label="Menu" className="text-[#c9a84c]">
+        <button aria-label="Menu" className="text-[#14b8a6]">
           <Menu className="h-6 w-6" />
         </button>
-        <h1 className="font-heading text-2xl font-bold tracking-[0.35em] text-[#c9a84c] drop-shadow-[0_0_12px_rgba(201,168,76,0.4)]">
+        <h1 className="font-heading text-2xl font-bold tracking-[0.35em] text-[#14b8a6] drop-shadow-[0_0_12px_rgba(20,184,166,0.4)]">
           NEALTH
         </h1>
-        <button aria-label="Search" onClick={() => setSearchOpen(true)} className="text-[#c9a84c]">
+        <button aria-label="Search" onClick={() => setSearchOpen(true)} className="text-[#14b8a6]">
           <Search className="h-6 w-6" />
         </button>
       </header>
@@ -95,17 +95,17 @@ function Home() {
         <div>
           <h2 className="font-heading text-2xl font-bold text-neutral-50">
             {greeting},{" "}
-            <span className="text-[#c9a84c]">{displayName(user)}</span>{" "}
-            <Sparkles className="inline h-5 w-5 -translate-y-1 text-[#c9a84c]" />
+            <span className="text-[#14b8a6]">{displayName(user)}</span>{" "}
+            <Sparkles className="inline h-5 w-5 -translate-y-1 text-[#14b8a6]" />
           </h2>
           <p className="mt-1 text-sm text-neutral-400">Where stories come alive.</p>
         </div>
         <Link to="/profile" className="relative shrink-0" aria-label="Profile">
-          <div className="h-11 w-11 overflow-hidden rounded-full ring-2 ring-[#c9a84c]">
+          <div className="h-11 w-11 overflow-hidden rounded-full ring-2 ring-[#14b8a6]">
             {avatarUrl(user) ? (
               <img src={avatarUrl(user)} alt="" className="h-full w-full object-cover" />
             ) : (
-              <div className="flex h-full w-full items-center justify-center bg-[#c9a84c]/20 font-heading text-sm text-[#c9a84c]">
+              <div className="flex h-full w-full items-center justify-center bg-[#14b8a6]/20 font-heading text-sm text-[#14b8a6]">
                 {displayName(user).charAt(0).toUpperCase()}
               </div>
             )}
@@ -114,7 +114,7 @@ function Home() {
       </section>
 
       {/* Featured carousel */}
-      <section className="relative z-10 mx-4 mt-5 overflow-hidden rounded-2xl border border-[#c9a84c]/30 bg-[#141420]">
+      <section className="relative z-10 mx-4 mt-5 overflow-hidden rounded-2xl border border-[#14b8a6]/30 bg-[#07332b]">
         <div className="relative aspect-[16/10]">
           <img
             key={feat.id}
@@ -122,7 +122,7 @@ function Home() {
             alt=""
             className="absolute inset-0 h-full w-full animate-fade-in object-cover opacity-70"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0f] via-[#0a0a0f]/70 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#04211d] via-[#04211d]/70 to-transparent" />
           <div className="absolute inset-0 flex flex-col justify-between p-5">
             <span className="inline-flex w-fit rounded-md bg-black/50 px-2 py-0.5 text-[10px] font-semibold tracking-widest text-neutral-200 ring-1 ring-white/20">
               FEATURED
@@ -131,7 +131,7 @@ function Home() {
               <h3 className="font-heading text-2xl font-bold leading-tight text-neutral-50">
                 {feat.title}
               </h3>
-              <p className="mt-1 text-sm font-medium text-[#c9a84c]">{feat.author}</p>
+              <p className="mt-1 text-sm font-medium text-[#14b8a6]">{feat.author}</p>
               <p className="mt-2 max-w-[70%] text-xs italic text-neutral-300 line-clamp-2">
                 "{feat.description}"
               </p>
@@ -139,13 +139,13 @@ function Home() {
                 <Link
                   to="/reader/$id"
                   params={{ id: feat.id }}
-                  className="rounded-lg bg-gradient-to-r from-[#e6c76a] via-[#c9a84c] to-[#8a6b1f] px-4 py-2 font-heading text-xs font-semibold tracking-wider text-[#1a1408] shadow-[0_0_14px_rgba(201,168,76,0.5)]"
+                  className="rounded-lg bg-gradient-to-r from-[#2dd4bf] via-[#14b8a6] to-[#0f766e] px-4 py-2 font-heading text-xs font-semibold tracking-wider text-[#03211c] shadow-[0_0_14px_rgba(20,184,166,0.5)]"
                 >
                   Read Now
                 </Link>
                 <button
                   aria-label="Add to list"
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#c9a84c]/60 text-[#c9a84c]"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#14b8a6]/60 text-[#14b8a6]"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
@@ -157,7 +157,7 @@ function Home() {
               <span
                 key={i}
                 className={`h-1 rounded-full transition-all ${
-                  i === featIdx ? "w-4 bg-[#c9a84c]" : "w-1.5 bg-white/30"
+                  i === featIdx ? "w-4 bg-[#14b8a6]" : "w-1.5 bg-white/30"
                 }`}
               />
             ))}
@@ -171,9 +171,9 @@ function Home() {
           <Link
             key={c.key}
             to="/library"
-            className="flex min-w-[68px] flex-col items-center gap-2 rounded-xl border border-[#c9a84c]/25 bg-[#141420] px-2 py-3 text-center"
+            className="flex min-w-[68px] flex-col items-center gap-2 rounded-xl border border-[#14b8a6]/25 bg-[#07332b] px-2 py-3 text-center"
           >
-            <span className="text-lg text-[#c9a84c]">✦</span>
+            <span className="text-lg text-[#14b8a6]">✦</span>
             <span className="text-[10px] font-medium text-neutral-300">{c.label}</span>
           </Link>
         ))}
@@ -213,7 +213,7 @@ function BookRow({
     <section className="relative z-10 mt-6 pl-4">
       <div className="mb-3 flex items-center justify-between pr-4">
         <h3 className="font-heading text-lg font-semibold text-neutral-50">{title}</h3>
-        <Link to="/library" className="text-xs font-medium text-[#c9a84c]">
+        <Link to="/library" className="text-xs font-medium text-[#14b8a6]">
           View all →
         </Link>
       </div>
@@ -226,7 +226,7 @@ function BookRow({
               key={b.id}
               to="/reader/$id"
               params={{ id: b.id }}
-              className="w-32 shrink-0 overflow-hidden rounded-xl border border-white/5 bg-[#141420]"
+              className="w-32 shrink-0 overflow-hidden rounded-xl border border-white/5 bg-[#07332b]"
             >
               <div className="relative aspect-[2/3] w-full">
                 <img src={b.cover_url} alt={b.title} loading="lazy" className="h-full w-full object-cover" />
@@ -238,9 +238,9 @@ function BookRow({
                     <p className="mt-1 text-[10px] text-neutral-400">Page {p!.page}</p>
                     <div className="mt-1 flex items-center gap-2">
                       <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10">
-                        <div className="h-full bg-[#c9a84c]" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-[#14b8a6]" style={{ width: `${pct}%` }} />
                       </div>
-                      <span className="text-[10px] font-medium text-[#c9a84c]">{pct}%</span>
+                      <span className="text-[10px] font-medium text-[#14b8a6]">{pct}%</span>
                     </div>
                   </>
                 ) : (

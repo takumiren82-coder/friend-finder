@@ -15,7 +15,7 @@ export function PrivateHubTransition({ onComplete }: { onComplete?: () => void }
         alt="Private Hub emblem"
         width={1024}
         height={1024}
-        className="animate-unlock mb-6 h-48 w-48 object-contain drop-shadow-[0_0_36px_rgba(214,58,249,0.5)]"
+        className="animate-unlock mb-6 h-48 w-48 object-contain drop-shadow-[0_0_36px_rgba(20,184,166,0.35)]"
       />
       <h2 className="font-heading text-4xl font-extrabold tracking-[0.18em] text-gold">PRIVATE HUB</h2>
       <p className="mt-4 text-sm tracking-wide text-muted-foreground">

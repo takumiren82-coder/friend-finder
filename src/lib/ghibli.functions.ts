@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { stylizeWithWorkersAi } from "./workers-ai";
+import { serverFnRateLimitOk } from "./ratelimit";
 
 // Server function: converts a photo into a premium modern anime
 // illustration using the Lovable AI Gateway — the exact same pattern as
@@ -22,7 +24,44 @@ const StylePrompts: Record<string, string> = {
     "Convert this photo into a soft watercolor anime illustration: gentle hand-painted washes, dreamy pastel colors, soft diffused lighting, delicate line work, keep the same people, faces, poses, composition and clothing recognizable. Do not add text, watermarks or extra characters. Output only the converted image.",
   manga:
     "Convert this photo into a black-and-white manga illustration: clean confident ink line art, screentone shading, dramatic contrast, detailed background, keep the same people, faces, poses, composition and clothing recognizable. Do not add text, watermarks or extra characters. Output only the converted image.",
+  cyberpunk:
+    "Convert this photo into a neon cyberpunk anime illustration: glowing neon accents in violet and cyan, rainy night-city atmosphere, dramatic rim lighting, clean detailed line art, keep the same people, faces, poses, composition and clothing recognizable. Do not add text, watermarks or extra characters. Output only the converted image.",
+  comic:
+    "Convert this photo into a bold comic-book illustration: thick ink outlines, halftone dot shading, vivid flat colors with strong highlights and shadows, dynamic pop-art feel, keep the same people, faces, poses, composition and clothing recognizable. Do not add text, watermarks or extra characters. Output only the converted image.",
 };
+
+// Stable Diffusion (Workers AI img2img fallback) responds better to
+// keyword-style prompts than to the instruction-style prompts above.
+// Same intent: same person, face, pose and composition as the photo.
+const WorkersAiStylePrompts: Record<string, { prompt: string; strength: number }> = {
+  modern: {
+    prompt:
+      "modern anime illustration of the same person from the photo, same face, same pose, same composition, clean detailed line art, vibrant colors, cinematic lighting, detailed background, high quality anime style",
+    strength: 0.7,
+  },
+  watercolor: {
+    prompt:
+      "soft watercolor anime illustration of the same person from the photo, same face, same pose, same composition, gentle hand-painted washes, dreamy pastel colors, soft diffused lighting, delicate line work",
+    strength: 0.65,
+  },
+  manga: {
+    prompt:
+      "black and white manga illustration of the same person from the photo, same face, same pose, same composition, clean confident ink line art, screentone shading, dramatic contrast, detailed background, monochrome",
+    strength: 0.75,
+  },
+  cyberpunk: {
+    prompt:
+      "neon cyberpunk anime illustration of the same person from the photo, same face, same pose, same composition, glowing violet and cyan neon accents, rainy night city atmosphere, dramatic rim lighting, clean detailed line art",
+    strength: 0.72,
+  },
+  comic: {
+    prompt:
+      "bold comic book illustration of the same person from the photo, same face, same pose, same composition, thick ink outlines, halftone dot shading, vivid flat colors, strong highlights and shadows, pop art style",
+    strength: 0.7,
+  },
+};
+const WORKERS_AI_NEGATIVE =
+  "photograph, photorealistic, 3d render, text, watermark, logo, extra people, extra fingers, deformed hands, distorted face, blurry, low quality";
 
 export type GhibliStyle = keyof typeof StylePrompts;
 
@@ -37,16 +76,39 @@ export const stylizeWithGemini = createServerFn({ method: "POST" })
       .object({
         imageBase64: z.string().min(100).max(MAX_BASE64_LEN),
         mimeType: z.enum(ALLOWED_MIME).default("image/jpeg"),
-        style: z.enum(["modern", "watercolor", "manga"]).default("modern"),
+        style: z.enum(["modern", "watercolor", "manga", "cyberpunk", "comic"]).default("modern"),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    // Unauthenticated by design (hub has no accounts) — per-IP cap so the
+    // endpoint can't be used to burn the owner's AI credits in bulk.
+    if (!(await serverFnRateLimitOk("ai-photo", 20))) {
+      throw new Error("AI abhi busy hai (limit ho gayi hai). Ek minute baad phir try karo.");
+    }
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) {
-      // On Lovable this key is auto-provisioned, so the user has nothing
-      // to set up — this only fires if the app runs outside Lovable.
-      throw new Error("AI Photo Style abhi ready nahi hai. Thodi der baad phir try karo.");
+      // Outside Lovable there is no gateway key (e.g. the self-hosted
+      // Cloudflare deploy) — fall back to Cloudflare Workers AI img2img
+      // via the AI binding. If that binding is also unavailable, keep
+      // the original honest "not ready" error.
+      const sd = WorkersAiStylePrompts[data.style] ?? WorkersAiStylePrompts.modern;
+      let fallback: Awaited<ReturnType<typeof stylizeWithWorkersAi>>;
+      try {
+        fallback = await stylizeWithWorkersAi({
+          imageBase64: data.imageBase64,
+          prompt: sd.prompt,
+          negativePrompt: WORKERS_AI_NEGATIVE,
+          strength: sd.strength,
+        });
+      } catch (e) {
+        console.error("[ai-photo] Workers AI failed:", e instanceof Error ? e.message : e);
+        throw new Error("AI Photo Style fail ho gaya. Thodi der baad phir try karo.");
+      }
+      if (!fallback) {
+        throw new Error("AI Photo Style abhi ready nahi hai. Thodi der baad phir try karo.");
+      }
+      return fallback;
     }
 
     const prompt = StylePrompts[data.style] ?? StylePrompts.modern;
@@ -80,13 +142,14 @@ export const stylizeWithGemini = createServerFn({ method: "POST" })
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      console.error("[ai-photo] gateway error:", res.status, text.slice(0, 300));
       if (res.status === 429) {
         throw new Error("AI abhi busy hai (limit ho gayi hai). Ek minute baad phir try karo.");
       }
       if (res.status === 402) {
         throw new Error("AI credits khatam ho gaye hain. Kuch der baad phir try karo.");
       }
-      throw new Error(`AI Photo Style fail ho gaya (${res.status}). ${text.slice(0, 160)}`);
+      throw new Error(`AI Photo Style fail ho gaya (${res.status}).`);
     }
 
     const json = (await res.json()) as {

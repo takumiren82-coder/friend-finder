@@ -44,18 +44,54 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
+// Baseline security headers on every response that passes through this
+// entry. Deliberately NOT included: a full Content-Security-Policy (the app
+// legitimately loads Supabase websockets, YouTube embeds and gateway images,
+// so a hand-written CSP risks breaking features) and X-Frame-Options: DENY
+// (the Lovable editor previews this app inside an iframe — frame-ancestors
+// below still limits embedding to our own origin + Lovable).
+const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  // The app uses camera/mic (calls, AI Photo) and geolocation (location
+  // sharing) itself, so those stay allowed for self; everything else off.
+  "permissions-policy":
+    "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=(), serial=(), bluetooth=(), midi=(), magnetometer=(), accelerometer=(), gyroscope=()",
+  "content-security-policy":
+    "frame-ancestors 'self' https://lovable.dev https://*.lovable.dev https://*.lovable.app",
+};
+
+function withSecurityHeaders(response: Response): Response {
+  // Null-body statuses must not be reconstructed with a body stream.
+  if (response.status === 101 || response.status === 204 || response.status === 304) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(name)) headers.set(name, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      return withSecurityHeaders(await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
       console.error(error);
-      return new Response(renderErrorPage(), {
-        status: 500,
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
+      return withSecurityHeaders(
+        new Response(renderErrorPage(), {
+          status: 500,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      );
     }
   },
 };

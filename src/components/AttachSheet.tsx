@@ -39,7 +39,7 @@ export function AttachSheet({ onClose, onPickFile, onOpenCamera, onPickDocument,
     <div className="fixed inset-0 z-[55] flex items-end bg-black/70 backdrop-blur-sm animate-fade-in" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="premium-sheet w-full rounded-t-3xl border-t border-border px-4 pb-6 pt-3 animate-slide-down"
+        className="premium-sheet w-full rounded-t-3xl border-t border-border px-4 pb-6 pt-3 animate-slide-up"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-muted-foreground/40" />
         <div className="mb-3 flex items-center justify-between">
@@ -58,7 +58,7 @@ export function AttachSheet({ onClose, onPickFile, onOpenCamera, onPickDocument,
                 onClick={() => setChoice(c.value)}
                 className={`rounded-lg border px-2 py-2 text-[11px] font-semibold tracking-wide transition-all ${
                   choice === c.value
-                    ? "border-gold bg-gold/15 text-gold shadow-[0_0_16px_-4px_rgba(214,58,249,0.6)]"
+                    ? "border-gold bg-gold/15 text-gold shadow-[0_10px_20px_-12px_rgba(0,0,0,0.7)]"
                     : "border-border/60 text-muted-foreground"
                 }`}
               >
@@ -106,7 +106,7 @@ function SheetTile({ icon, label, onClick }: { icon: React.ReactNode; label: str
   return (
     <button
       onClick={onClick}
-      className="flex flex-col items-center gap-1.5 rounded-xl border border-border/60 bg-card/60 py-3 text-gold transition-all hover:border-gold/60 hover:bg-secondary/40 active:scale-95"
+      className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/[0.07] bg-white/[0.04] py-3.5 text-gold backdrop-blur-xl transition-all duration-200 hover:border-gold/50 hover:bg-white/[0.06] active:scale-95"
     >
       {icon}
       <span className="text-[11px] font-semibold tracking-wide text-foreground">{label}</span>

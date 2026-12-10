@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { stylizeWithWorkersAi } from "./workers-ai";
+import { serverFnRateLimitOk } from "./ratelimit";
 
 // Server function: transforms a photo into a Studio-Ghibli / anime style
 // using the Lovable AI Gateway (Gemini 3.1 Flash Image – "Nano Banana 2").
@@ -20,19 +22,79 @@ const StylePrompts: Record<string, string> = {
     "Redraw this photo as a black-and-white manga-style ink illustration with clean line art, screentones and dramatic contrast. Preserve subject, composition and layout exactly. No text or watermark.",
 };
 
+// Stable Diffusion (Workers AI img2img fallback) keyword-style versions
+// of the prompts above — same intent: preserve subject, pose, layout.
+const WorkersAiStylePrompts: Record<string, { prompt: string; strength: number }> = {
+  anime: {
+    prompt:
+      "beautiful hand-painted anime illustration of the same person from the photo, same face, same pose, same composition and background layout, soft cel shading, clean confident line art, warm cinematic lighting, painterly textures, rich saturated colors",
+    strength: 0.7,
+  },
+  warm: {
+    prompt:
+      "warm sun-drenched anime illustration of the same person from the photo, same face, same pose, same composition, golden hour lighting, gentle painterly brush strokes",
+    strength: 0.65,
+  },
+  moody: {
+    prompt:
+      "moody cinematic anime illustration of the same person from the photo, same face, same pose, same composition, cool teal shadows, dramatic rim lighting, painterly detail",
+    strength: 0.7,
+  },
+  bw: {
+    prompt:
+      "black and white manga style ink illustration of the same person from the photo, same face, same pose, same composition, clean line art, screentones, dramatic contrast, monochrome",
+    strength: 0.75,
+  },
+};
+const WORKERS_AI_NEGATIVE =
+  "photograph, photorealistic, 3d render, text, watermark, logo, extra people, extra fingers, deformed hands, distorted face, blurry, low quality";
+
+// Unlike the AI Photo flow, this caller (Status creation) sends the raw
+// picked file without downscaling, so the cap is looser — ~15 MB of image
+// data once base64-decoded. It exists to reject abuse/mistakes, not real use.
+const MAX_BASE64_LEN = 20_000_000;
+
 export const stylizeAnime = createServerFn({ method: "POST" })
   .inputValidator((data) =>
     z
       .object({
-        imageBase64: z.string().min(100),
-        mimeType: z.string().default("image/jpeg"),
+        imageBase64: z.string().min(100).max(MAX_BASE64_LEN),
+        // Allowlist: the value is interpolated into a data: URL sent to the
+        // AI gateway, so it must be a plain image MIME type, nothing else.
+        mimeType: z
+          .string()
+          .regex(/^image\/(jpeg|png|webp|gif|heic|heif|avif|bmp)$/)
+          .default("image/jpeg"),
         style: z.enum(["anime", "warm", "moody", "bw"]).default("anime"),
       })
       .parse(data),
   )
   .handler(async ({ data }) => {
+    // Unauthenticated by design (hub has no accounts) — per-IP cap so the
+    // endpoint can't be used to burn the owner's AI credits in bulk.
+    if (!(await serverFnRateLimitOk("anime-ai", 20))) {
+      throw new Error("Anime AI is busy right now. Please try again in a moment.");
+    }
     const apiKey = process.env.LOVABLE_API_KEY;
-    if (!apiKey) throw new Error("AI is not configured. Please contact support.");
+    if (!apiKey) {
+      // No Lovable gateway key (e.g. the self-hosted Cloudflare deploy) —
+      // fall back to Cloudflare Workers AI img2img via the AI binding.
+      const sd = WorkersAiStylePrompts[data.style] ?? WorkersAiStylePrompts.anime;
+      let fallback: Awaited<ReturnType<typeof stylizeWithWorkersAi>>;
+      try {
+        fallback = await stylizeWithWorkersAi({
+          imageBase64: data.imageBase64,
+          prompt: sd.prompt,
+          negativePrompt: WORKERS_AI_NEGATIVE,
+          strength: sd.strength,
+        });
+      } catch (e) {
+        console.error("[anime-ai] Workers AI failed:", e instanceof Error ? e.message : e);
+        throw new Error("Anime AI failed. Please try again in a moment.");
+      }
+      if (!fallback) throw new Error("AI is not configured. Please contact support.");
+      return fallback;
+    }
 
     const prompt = StylePrompts[data.style] ?? StylePrompts.anime;
     const dataUrl = `data:${data.mimeType};base64,${data.imageBase64}`;
@@ -59,10 +121,13 @@ export const stylizeAnime = createServerFn({ method: "POST" })
     });
 
     if (!res.ok) {
+      // Upstream body stays in the server log — returning it would hand an
+      // attacker the gateway's raw error text.
       const text = await res.text().catch(() => "");
+      console.error("[anime-ai] gateway error:", res.status, text.slice(0, 300));
       if (res.status === 429) throw new Error("Anime AI is busy right now. Please try again in a moment.");
       if (res.status === 402) throw new Error("AI credits are exhausted. Please add credits in your workspace.");
-      throw new Error(`Anime AI failed (${res.status}). ${text.slice(0, 180)}`);
+      throw new Error(`Anime AI failed (${res.status}).`);
     }
 
     const json = (await res.json()) as {

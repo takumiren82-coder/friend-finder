@@ -36,7 +36,7 @@ export function Buffering({ active, label }: { active: boolean; label?: string }
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-[95] flex justify-center px-4">
-      <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-black/80 px-3.5 py-1.5 text-[12px] text-foreground shadow-[0_8px_24px_-12px_rgba(255,46,63,0.8)] backdrop-blur">
+      <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-black/80 px-3.5 py-1.5 text-[12px] text-foreground shadow-[0_8px_24px_-12px_rgba(20,184,166,0.8)] backdrop-blur">
         <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         {offline ? "Waiting for network…" : label ?? "Loading…"}
       </div>

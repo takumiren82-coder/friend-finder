@@ -86,7 +86,7 @@ export function AvatarPicker({ currentUrl, onClose, onSave, onDelete }: Props) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-3xl border border-primary/40 bg-[#0c0c0f] p-5 text-center shadow-[0_0_50px_-16px_rgba(255,46,63,0.8)]"
+        className="premium-sheet pop-in w-full max-w-sm rounded-[28px] border border-border p-5 text-center"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
@@ -151,14 +151,14 @@ export function AvatarPicker({ currentUrl, onClose, onSave, onDelete }: Props) {
           <button
             onClick={onClose}
             disabled={busy}
-            className="flex-1 rounded-xl border border-border py-2.5 text-sm text-foreground disabled:opacity-60"
+            className="press flex-1 rounded-full border border-border py-2.5 text-sm text-foreground disabled:opacity-60"
           >
             Cancel
           </button>
           <button
             onClick={confirm}
             disabled={busy || !src}
-            className="flex-1 rounded-xl bg-primary py-2.5 text-sm font-semibold text-white shadow-[0_10px_26px_-12px_rgba(255,46,63,0.9)] disabled:opacity-50"
+            className="press flex-1 rounded-full bg-primary py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50"
           >
             {busy ? "Saving…" : "Save"}
           </button>
@@ -185,7 +185,7 @@ function PickTile({
     <button
       onClick={onClick}
       disabled={disabled}
-      className="flex flex-col items-center gap-1.5 rounded-2xl border border-primary/35 bg-[#141417] py-3 text-[11px] text-foreground transition-colors hover:border-primary/70 disabled:opacity-40"
+      className="press flex flex-col items-center gap-1.5 rounded-2xl border border-white/[0.08] bg-white/[0.04] py-3 text-[11px] text-foreground backdrop-blur-xl transition-colors hover:border-primary/60 disabled:opacity-40"
     >
       <span className="text-primary">{icon}</span>
       {label}

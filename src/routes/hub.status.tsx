@@ -348,23 +348,22 @@ function StatusPage() {
   }
 
   return (
-    <div className="hub-screen-bg min-h-screen pb-28">
+    <div className="hub-screen-bg screen-in min-h-screen pb-28">
       <div className="mx-auto max-w-2xl px-4 pt-5">
         <div className="mb-5 flex items-center justify-between">
-          <h1 className="font-heading text-3xl font-bold tracking-tight text-primary">Status</h1>
+          <h1 className="font-heading text-3xl font-bold tracking-tight text-foreground">Status</h1>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setDpOpen(true)}
               aria-label="Profile picture"
-              className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-primary bg-secondary text-primary"
-              style={{ boxShadow: "0 0 14px -4px var(--gold)" }}
+              className="press flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-primary bg-secondary text-primary"
             >
               {myDp ? <img src={myDp} alt="Your profile" className="h-full w-full object-cover" /> : <Plus className="h-5 w-5" />}
             </button>
             <button
               onClick={() => setMenuOpen(true)}
               aria-label="More options"
-              className="flex h-10 w-9 items-center justify-center rounded-full text-foreground"
+              className="press flex h-10 w-9 items-center justify-center rounded-full text-foreground"
             >
               <MoreVertical className="h-5 w-5" />
             </button>
@@ -374,7 +373,7 @@ function StatusPage() {
         {/* My status */}
         <button
           onClick={() => (mine.length ? setViewer("mine") : setCreateOpen(true))}
-          className="ember-panel flex w-full items-center gap-3 px-4 py-3 text-left"
+          className="ember-panel press flex w-full items-center gap-3 px-4 py-3 text-left"
         >
           <span className="relative flex h-14 w-14 shrink-0 items-center justify-center">
             <Ring active={mine.length > 0}>
@@ -399,7 +398,7 @@ function StatusPage() {
 
         <button
           onClick={() => setCreateOpen(true)}
-          className="gold-btn mt-3 flex w-full items-center justify-center gap-2 rounded-xl py-3 text-xs tracking-wide"
+          className="gold-btn mt-3 flex w-full items-center justify-center gap-2 rounded-full py-3 text-xs tracking-wide"
         >
           <Plus className="h-4 w-4" /> ADD PHOTO / VIDEO
         </button>
@@ -410,7 +409,7 @@ function StatusPage() {
         {partner.length ? (
           <button
             onClick={() => setViewer("partner")}
-            className="ember-panel flex w-full items-center gap-3 px-4 py-3 text-left"
+            className="ember-panel press flex w-full items-center gap-3 px-4 py-3 text-left"
           >
             <Ring active>
               {partnerDp ? (
@@ -513,7 +512,7 @@ function StatusPage() {
             <button
               onClick={postReelToStatus}
               disabled={posting}
-              className="gold-btn flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm disabled:opacity-60"
+              className="gold-btn flex w-full items-center justify-center gap-2 rounded-full py-3 text-sm disabled:opacity-60"
             >
               <Send className="h-4 w-4" /> {posting ? "POSTING…" : "POST TO MY STATUS"}
             </button>
@@ -524,7 +523,7 @@ function StatusPage() {
       {menuOpen && (
         <div className="fixed inset-0 z-[91] bg-black/60" onClick={() => setMenuOpen(false)}>
           <div
-            className="absolute right-3 top-16 w-52 overflow-hidden rounded-xl border border-primary/25 bg-[#0c0c0f] shadow-2xl"
+            className="premium-sheet menu-in absolute right-3 top-16 w-56 overflow-hidden rounded-2xl border border-border py-1.5"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -606,13 +605,13 @@ function CreateStatusMenu({
   onSettings: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-[91] flex flex-col bg-[#050506]">
+    <div className="hub-screen-bg screen-in fixed inset-0 z-[91] flex flex-col">
       <header className="flex items-center justify-between px-4 py-4">
-        <button onClick={onClose} aria-label="Close" className="text-foreground">
+        <button onClick={onClose} aria-label="Close" className="icon-btn press">
           <X className="h-5 w-5" />
         </button>
         <span className="font-heading text-base font-semibold">Create Status</span>
-        <span className="h-5 w-5" />
+        <span className="h-10 w-10" />
       </header>
 
       <div className="grid grid-cols-3 gap-3 px-4">
@@ -624,16 +623,18 @@ function CreateStatusMenu({
           <button
             key={label}
             onClick={onPick}
-            className="flex flex-col items-center gap-2 rounded-2xl border border-primary/25 bg-[#0c0c0f] py-5 text-xs text-foreground"
+            className="press flex flex-col items-center gap-2.5 rounded-3xl border border-white/[0.07] bg-white/[0.04] py-5 text-xs font-medium text-foreground backdrop-blur-xl"
           >
-            <Icon className="h-6 w-6 text-primary" />
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/15 text-primary">
+              <Icon className="h-5 w-5" />
+            </span>
             {label}
           </button>
         ))}
       </div>
 
-      <p className="px-4 pb-2 pt-6 text-xs text-muted-foreground">Quick Actions</p>
-      <div className="overflow-hidden rounded-2xl border border-white/8 bg-[#0c0c0f] mx-4">
+      <p className="px-5 pb-2 pt-7 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Quick Actions</p>
+      <div className="mx-4 overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.04] backdrop-blur-xl">
         {[
           { label: "Create Text Status", Icon: TypeIcon },
           { label: "Voice Status", Icon: Mic },
@@ -642,28 +643,37 @@ function CreateStatusMenu({
           <button
             key={label}
             onClick={onPick}
-            className="flex w-full items-center gap-3 border-b border-white/6 px-4 py-3.5 text-left text-sm text-foreground last:border-b-0"
+            className="press flex w-full items-center gap-3 border-b border-white/[0.06] px-4 py-3.5 text-left text-sm text-foreground last:border-b-0"
           >
-            <Icon className="h-4 w-4 text-primary" /> {label}
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+              <Icon className="h-4 w-4" />
+            </span>
+            {label}
           </button>
         ))}
       </div>
 
-      <p className="px-4 pb-2 pt-6 text-xs text-muted-foreground">More Options</p>
+      <p className="px-5 pb-2 pt-7 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">More Options</p>
       <div className="mx-4 space-y-2">
         <button
           onClick={onSettings}
-          className="flex w-full items-center gap-3 rounded-xl border border-primary/50 bg-[#0c0c0f] px-4 py-3.5 text-left text-sm text-foreground"
+          className="press flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3.5 text-left text-sm text-foreground backdrop-blur-xl"
         >
-          <Settings2 className="h-4 w-4 text-primary" /> Status Settings
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+            <Settings2 className="h-4 w-4" />
+          </span>
+          Status Settings
         </button>
-        <div className="flex w-full items-center gap-3 rounded-xl border border-white/8 bg-[#0c0c0f] px-4 py-3.5 text-sm text-muted-foreground">
-          <FileText className="h-4 w-4 text-primary" /> Drafts
+        <div className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3.5 text-sm text-muted-foreground backdrop-blur-xl">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+            <FileText className="h-4 w-4" />
+          </span>
+          Drafts
         </div>
       </div>
 
       <div className="mt-auto px-4 pb-8">
-        <button onClick={onClose} className="w-full rounded-xl border border-white/10 bg-secondary py-3 text-sm text-foreground">
+        <button onClick={onClose} className="press w-full rounded-full border border-white/10 bg-secondary py-3 text-sm text-foreground">
           Cancel
         </button>
       </div>
@@ -985,7 +995,7 @@ function StoryViewer({
       {sheet && (
         <div className="absolute inset-0 z-10 flex items-end bg-black/60" onClick={() => setSheet(false)}>
           <div
-            className="w-full rounded-t-2xl border-t border-primary/25 bg-[#0c0c0f] pb-8 pt-2"
+            className="premium-sheet animate-slide-up w-full rounded-t-[28px] border-t border-border pb-8 pt-2"
             onClick={(e) => e.stopPropagation()}
           >
             <span className="mx-auto mb-3 block h-1 w-10 rounded-full bg-white/20" />

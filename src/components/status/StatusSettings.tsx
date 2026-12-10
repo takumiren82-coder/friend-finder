@@ -32,7 +32,7 @@ function Row({
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-3 border-b border-white/6 px-4 py-3.5 text-left"
+      className="press mx-4 mb-1.5 flex w-[calc(100%-2rem)] items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3.5 text-left backdrop-blur-xl"
     >
       <span className="min-w-0">
         <span className="block text-sm text-foreground">{label}</span>
@@ -99,7 +99,7 @@ function ContactPicker({
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-3 px-4 py-4">
-        <button onClick={onBack} aria-label="Back" className="text-foreground">
+        <button onClick={onBack} aria-label="Back" className="icon-btn press">
           <X className="h-5 w-5" />
         </button>
         <span className="font-heading text-base font-semibold">{title}</span>
@@ -172,11 +172,11 @@ export function StatusSettingsSheet({
     arr.length === 0 ? "None" : arr.length === 1 ? name(arr[0]) : `${arr.length} contacts`;
 
   return (
-    <div className="fixed inset-0 z-[92] flex flex-col bg-[#050506]">
+    <div className="hub-screen-bg screen-in fixed inset-0 z-[92] flex flex-col">
       {screen === "overview" && (
         <>
           <header className="flex items-center gap-3 px-4 py-4">
-            <button onClick={onClose} aria-label="Close" className="text-foreground">
+            <button onClick={onClose} aria-label="Close" className="icon-btn press">
               <X className="h-5 w-5" />
             </button>
             <span className="font-heading text-base font-semibold">Status Settings</span>
@@ -225,7 +225,7 @@ export function StatusSettingsSheet({
       {screen === "who" && (
         <div className="flex h-full flex-col">
           <header className="flex items-center gap-3 px-4 py-4">
-            <button onClick={() => setScreen("overview")} aria-label="Back" className="text-foreground">
+            <button onClick={() => setScreen("overview")} aria-label="Back" className="icon-btn press">
               <X className="h-5 w-5" />
             </button>
             <span className="font-heading text-base font-semibold">Who can view my status</span>
@@ -343,7 +343,7 @@ export function StatusSettingsSheet({
       {screen === "advanced" && (
         <div className="flex h-full flex-col">
           <header className="flex items-center gap-3 px-4 py-4">
-            <button onClick={() => setScreen("overview")} aria-label="Back" className="text-foreground">
+            <button onClick={() => setScreen("overview")} aria-label="Back" className="icon-btn press">
               <ChevronLeft className="h-5 w-5" />
             </button>
             <span className="font-heading text-base font-semibold">Advanced Privacy</span>
@@ -368,7 +368,7 @@ export function StatusSettingsSheet({
               on={settings.showTypingWhenReplying}
               onChange={(v) => set({ showTypingWhenReplying: v })}
             />
-            <div className="flex items-center justify-between gap-3 border-b border-white/6 px-4 py-3.5">
+            <div className="mx-4 mb-1.5 flex items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3.5 backdrop-blur-xl">
               <span>
                 <span className="block text-sm text-foreground">Auto-delete status after</span>
                 <span className="mt-0.5 block text-[11px] text-muted-foreground">

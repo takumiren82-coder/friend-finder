@@ -669,8 +669,7 @@ function Tile({ icon, label, onClick }: { icon: React.ReactNode; label: string; 
   return (
     <button
       onClick={onClick}
-      className="flex aspect-[3/2] flex-col items-center justify-center gap-2 rounded-2xl border border-primary/25 bg-[#101013] text-foreground transition-all active:scale-[0.98]"
-      style={{ boxShadow: "0 0 18px -12px var(--gold)" }}
+      className="flex aspect-[3/2] flex-col items-center justify-center gap-2 rounded-3xl border border-white/[0.08] bg-white/[0.04] text-foreground backdrop-blur-xl transition-all duration-200 active:scale-[0.98]"
     >
       <span className="text-primary">{icon}</span>
       <span className="font-heading text-sm font-semibold">{label}</span>

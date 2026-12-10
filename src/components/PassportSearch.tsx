@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, X, KeyRound, Loader2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { supabase } from "@/lib/supabase";
+import { verifyPassportFirst, verifyPassportBoth } from "@/lib/passport-local";
 import { useAccess } from "@/lib/access-context";
 import { PrivateHubTransition } from "@/components/PrivateHubTransition";
+import { SplashScreen } from "@/components/SplashScreen";
+import { markSplashShown, splashAlreadyShown } from "@/lib/splash";
 import { books } from "@/data/books";
 import { Link } from "@tanstack/react-router";
 
@@ -21,7 +23,11 @@ export function PassportSearch({ onClose }: { onClose: () => void }) {
   const [showSecond, setShowSecond] = useState(false);
   const [second, setSecond] = useState("");
   const [entering, setEntering] = useState(false);
+  const [showSplash, setShowSplash] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Set once validation succeeds so the auto-validate effect can never
+  // re-fire the success path (splash → transition → navigate) twice.
+  const doneRef = useRef(false);
   // Remembers codes already checked so repeat keystrokes never re-hit the
   // network — the second popup then appears instantly.
   const firstCache = useRef<Map<string, boolean>>(new Map());
@@ -44,7 +50,7 @@ export function PassportSearch({ onClose }: { onClose: () => void }) {
     }
     if (checking.current === code) return;
     checking.current = code;
-    const { data } = await supabase.rpc("verify_passport_first", { code });
+    const data = await verifyPassportFirst(code);
     checking.current = null;
     firstCache.current.set(code, data === true);
     if (data === true) setShowSecond(true);
@@ -64,13 +70,20 @@ export function PassportSearch({ onClose }: { onClose: () => void }) {
   const validate = async () => {
     const code1 = query.trim();
     const code2 = second.trim();
-    if (!code1 || !code2 || busy) return;
+    if (!code1 || !code2 || busy || doneRef.current) return;
     setBusy(true);
-    const { data } = await supabase.rpc("verify_passport_both", { code1, code2 });
+    const data = await verifyPassportBoth(code1, code2);
     setBusy(false);
     if (data === true) {
+      doneRef.current = true;
       grantAccess();
-      setEntering(true);
+      // Splash first (once per session), then the hub transition.
+      if (!splashAlreadyShown()) {
+        markSplashShown();
+        setShowSplash(true);
+      } else {
+        setEntering(true);
+      }
     }
   };
 
@@ -87,6 +100,14 @@ export function PassportSearch({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-[#0a0a0f]/95 px-4 pt-16 backdrop-blur-lg">
+      {showSplash && (
+        <SplashScreen
+          onDone={() => {
+            setShowSplash(false);
+            setEntering(true);
+          }}
+        />
+      )}
       {entering && <PrivateHubTransition onComplete={() => navigate({ to: "/hub" })} />}
       <div className="w-full max-w-md">
         <div className="flex items-center gap-2 rounded-2xl border border-[#c9a84c]/40 bg-[#141420] px-3 py-2 shadow-[0_0_20px_rgba(201,168,76,0.15)]">
@@ -125,7 +146,7 @@ export function PassportSearch({ onClose }: { onClose: () => void }) {
             />
             <button
               onClick={validate}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#e6c76a] via-[#c9a84c] to-[#8a6b1f] py-2 font-heading text-sm font-semibold tracking-widest text-[#1a1408] shadow-[0_0_18px_rgba(201,168,76,0.5)]"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2dd4bf] via-[#14b8a6] to-[#0f766e] py-2 font-heading text-sm font-semibold tracking-widest text-white shadow-[0_0_18px_rgba(20,184,166,0.5)]"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {busy ? "VALIDATING…" : "VALIDATE"}

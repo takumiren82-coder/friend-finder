@@ -132,8 +132,8 @@ function ReaderPage() {
 
   return (
     <div className={`min-h-screen ${bg} ${fg} font-body`}>
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#c9a84c]/20 bg-inherit px-4 py-3 backdrop-blur">
-        <Link to="/library" aria-label="Back" className="text-[#c9a84c]">
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#14b8a6]/20 bg-inherit px-4 py-3 backdrop-blur">
+        <Link to="/library" aria-label="Back" className="text-[#14b8a6]">
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <div className="min-w-0 flex-1">
@@ -143,28 +143,28 @@ function ReaderPage() {
         <button
           aria-label="Bookmark"
           onClick={() => setBookmarked(toggleBookmark(uid, book.id))}
-          className="text-[#c9a84c]"
+          className="text-[#14b8a6]"
         >
           {bookmarked ? <BookmarkCheck className="h-5 w-5" /> : <Bookmark className="h-5 w-5" />}
         </button>
         <button
           aria-label="Font size"
           onClick={() => setFontIdx((i) => (i + 1) % FONT_SIZES.length)}
-          className="text-[#c9a84c]"
+          className="text-[#14b8a6]"
         >
           <Type className="h-5 w-5" />
         </button>
         <button
           aria-label="Toggle theme"
           onClick={() => setNight((v) => !v)}
-          className="text-[#c9a84c]"
+          className="text-[#14b8a6]"
         >
           {night ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
         </button>
       </header>
 
       <div className="h-1 w-full bg-white/5">
-        <div className="h-full bg-[#c9a84c] transition-all" style={{ width: `${pct}%` }} />
+        <div className="h-full bg-[#14b8a6] transition-all" style={{ width: `${pct}%` }} />
       </div>
 
       <main className="mx-auto max-w-2xl px-5 py-6">
@@ -192,14 +192,14 @@ function ReaderPage() {
               <button
                 onClick={() => setPageIdx((i) => Math.max(0, i - 1))}
                 disabled={pageIdx === 0}
-                className="flex items-center gap-1 rounded-lg border border-[#c9a84c]/40 px-4 py-2 text-sm text-[#c9a84c] disabled:opacity-30"
+                className="flex items-center gap-1 rounded-lg border border-[#14b8a6]/40 px-4 py-2 text-sm text-[#14b8a6] disabled:opacity-30"
               >
                 <ChevronLeft className="h-4 w-4" /> Previous
               </button>
               <button
                 onClick={() => setPageIdx((i) => Math.min(totalPages - 1, i + 1))}
                 disabled={pageIdx >= totalPages - 1}
-                className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#e6c76a] via-[#c9a84c] to-[#8a6b1f] px-4 py-2 text-sm font-semibold text-[#1a1408] disabled:opacity-30"
+                className="flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#2dd4bf] via-[#14b8a6] to-[#0f766e] px-4 py-2 text-sm font-semibold text-[#03211c] disabled:opacity-30"
               >
                 Next <ChevronRight className="h-4 w-4" />
               </button>

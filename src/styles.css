@@ -80,45 +80,50 @@
 }
 
 :root {
-  --radius: 1rem;
-  /* EmberChat reference palette: ember red on near-black */
-  --gold: #ff2e3f;
-  --gold-bright: #ff5b5b;
-  --gold-dim: #a3121c;
-  --background: #07070a;
-  --foreground: #f2f2f4;
-  --card: #101013;
-  --card-foreground: #f2f2f4;
-  --popover: #101013;
-  --popover-foreground: #f2f2f4;
-  --primary: #ff2e3f;
+  --radius: 1.25rem;
+  /* Premium Themes palette (2026-12-08 rebuild): the DEFAULT theme is the
+   * reference photo's black look — true black surfaces, white text, and a
+   * violet→purple signature gradient (the photo's + button / active nav).
+   * The variable names (--gold etc.) predate this palette — they are the
+   * app's single accent source, now carrying violet. Purple Premium and
+   * Pink Premium presets (chat-theme.ts) retint these same variables. */
+  --gold: #7c5cff;
+  --gold-bright: #a855f7;
+  --gold-dim: #46309e;
+  --background: #050507;
+  --foreground: #f5f5f7;
+  --card: #101014;
+  --card-foreground: #f5f5f7;
+  --popover: #121216;
+  --popover-foreground: #f5f5f7;
+  --primary: #7c5cff;
   --primary-foreground: #ffffff;
-  --secondary: #17171b;
-  --secondary-foreground: #f2f2f4;
-  --muted: #131317;
-  --muted-foreground: #8b8b95;
-  --accent: #ff2e3f;
+  --secondary: #17171d;
+  --secondary-foreground: #f5f5f7;
+  --muted: #0b0b0f;
+  --muted-foreground: #9c9ca8;
+  --accent: #7c5cff;
   --accent-foreground: #ffffff;
-  --destructive: #ff2e3f;
+  --destructive: #e5484d;
   --destructive-foreground: #ffffff;
-  --border: color-mix(in oklab, #ff2e3f 22%, transparent);
-  --input: color-mix(in oklab, #ff2e3f 18%, transparent);
-  --ring: #ff2e3f;
-  --gradient-primary: linear-gradient(135deg, #ff2e3f 0%, #ff5b5b 100%);
-  --shadow-glow: 0 0 22px -6px color-mix(in oklab, #ff2e3f 65%, transparent);
+  --border: color-mix(in oklab, #7c5cff 24%, transparent);
+  --input: color-mix(in oklab, #7c5cff 16%, transparent);
+  --ring: #7c5cff;
+  --gradient-primary: linear-gradient(135deg, #7c5cff 0%, #a855f7 55%, #c44dff 100%);
+  --shadow-glow: 0 12px 32px -14px rgba(0, 0, 0, 0.6);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.18 0.005 60);
-  --sidebar-foreground: oklch(0.92 0.02 90);
-  --sidebar-primary: oklch(0.76 0.11 85);
-  --sidebar-primary-foreground: oklch(0.14 0 0);
-  --sidebar-accent: oklch(0.3 0.02 75);
-  --sidebar-accent-foreground: oklch(0.92 0.02 90);
-  --sidebar-border: oklch(0.5 0.08 80 / 35%);
-  --sidebar-ring: oklch(0.76 0.11 85);
+  --sidebar: oklch(0.14 0.01 285);
+  --sidebar-foreground: oklch(0.95 0.005 285);
+  --sidebar-primary: oklch(0.62 0.2 285);
+  --sidebar-primary-foreground: oklch(0.98 0 0);
+  --sidebar-accent: oklch(0.24 0.02 285);
+  --sidebar-accent-foreground: oklch(0.95 0.005 285);
+  --sidebar-border: oklch(0.62 0.2 285 / 30%);
+  --sidebar-ring: oklch(0.62 0.2 285);
 }
 
 .dark {
@@ -163,6 +168,8 @@
 
   body {
     background-color: var(--color-background);
+    background-image: radial-gradient(120% 50% at 50% 0%, color-mix(in oklab, var(--gold) 7%, transparent) 0%, transparent 55%);
+    background-attachment: fixed;
     color: var(--color-foreground);
     font-family: var(--font-body);
   }
@@ -170,15 +177,25 @@
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-heading);
   }
+
+  ::selection {
+    background: color-mix(in oklab, var(--gold) 45%, transparent);
+    color: #ffffff;
+  }
 }
 
 @layer components {
   .ornate-card {
     position: relative;
-    background: #0c0c0f;
-    border: 1px solid color-mix(in oklab, var(--gold) 26%, transparent);
-    border-radius: 1rem;
-    box-shadow: 0 0 24px -14px color-mix(in oklab, var(--gold) 70%, transparent);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015) 55%),
+      rgba(13, 13, 17, 0.82);
+    backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in oklab, var(--gold) 30%, transparent);
+    border-radius: 1.75rem;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 24px 44px -24px rgba(0, 0, 0, 0.85);
   }
   .ornate-card::before,
   .ornate-card::after {
@@ -196,42 +213,67 @@
     transition: all 0.2s ease;
   }
   .gold-btn:hover {
-    filter: brightness(1.1);
-    box-shadow: 0 0 26px -4px color-mix(in oklab, var(--gold) 75%, transparent);
+    filter: brightness(1.06);
+  }
+  .gold-btn {
+    transition: all 0.2s ease;
+  }
+  .gold-btn:active {
+    transform: scale(0.97);
   }
 
   /* --- EmberChat primitives --- */
   .ember-panel {
-    background: #0c0c0f;
-    border: 1px solid color-mix(in oklab, var(--gold) 24%, transparent);
-    border-radius: 1.25rem;
-    box-shadow: 0 0 26px -16px color-mix(in oklab, var(--gold) 80%, transparent);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015) 55%),
+      rgba(13, 13, 17, 0.82);
+    backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in oklab, var(--gold) 26%, transparent);
+    border-radius: 1.75rem;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 20px 38px -22px rgba(0, 0, 0, 0.85);
+  }
+  /* Generic glass card (white/5 sheen over a deep-teal glass base). */
+  .glass-card {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015) 55%),
+      rgba(18, 18, 24, 0.55);
+    backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in oklab, var(--gold) 16%, transparent);
+    border-radius: 1.75rem;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 22px 42px -24px rgba(0, 0, 0, 0.85);
   }
   .ember-chip {
     border-radius: 9999px;
-    border: 1px solid color-mix(in oklab, var(--gold) 26%, transparent);
-    background: #101013;
-    color: #b9b9c2;
+    border: 1px solid color-mix(in oklab, var(--gold) 22%, transparent);
+    background: rgba(255, 255, 255, 0.04);
+    color: #b9b9c7;
     font-size: 12px;
     font-weight: 600;
-    padding: 6px 14px;
+    padding: 7px 14px;
     white-space: nowrap;
-    transition: all 0.18s ease;
+    transition: all 0.2s ease;
+  }
+  .ember-chip:active {
+    transform: scale(0.96);
   }
   .ember-chip[data-active="true"] {
-    background: var(--gold);
+    background-image: var(--gradient-primary);
     border-color: var(--gold);
-    color: #fff;
-    box-shadow: 0 0 16px -4px color-mix(in oklab, var(--gold) 80%, transparent);
+    color: #ffffff;
+    box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.65);
   }
   .ember-ring {
-    padding: 2px;
+    padding: 2.5px;
     border-radius: 9999px;
-    background: conic-gradient(from 210deg, #ff2e3f, #ff5b5b, #7a0d16, #ff2e3f);
-    box-shadow: 0 0 14px -4px color-mix(in oklab, var(--gold) 80%, transparent);
+    background: conic-gradient(from 210deg, var(--gold-bright), var(--gold), var(--gold-dim), var(--gold-bright));
+    box-shadow: 0 10px 22px -12px rgba(0, 0, 0, 0.75);
   }
   .ember-ring-seen {
-    background: #2a2a30;
+    background: #232329;
     box-shadow: none;
   }
   .ember-ctrl {
@@ -243,19 +285,112 @@
     border-radius: 9999px;
     background:
       linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 60%),
-      rgba(18, 18, 24, 0.72);
+      rgba(13, 13, 17, 0.72);
     border: 1px solid color-mix(in oklab, #ffffff 12%, transparent);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
     backdrop-filter: blur(14px);
     color: #f2f2f4;
   }
+
+  /* --- Professional polish system (Telegram/WhatsApp-grade restraint) ---
+   * One press feel everywhere, one round glass icon button, one calm
+   * screen entrance. No bounce, no overshoot — 160–240ms ease-out only. */
+  .press {
+    transition:
+      transform 0.16s ease-out,
+      background-color 0.2s ease,
+      opacity 0.2s ease,
+      filter 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .press:active {
+    transform: scale(0.97);
+  }
+  .icon-btn {
+    display: flex;
+    height: 40px;
+    width: 40px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02) 60%),
+      rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    backdrop-filter: blur(14px);
+    color: var(--color-foreground);
+  }
+  .screen-in {
+    animation: screen-in 0.28s ease-out both;
+  }
+  /* Staggered content entrance — pair with inline animation-delay. */
+  .rise-in {
+    animation: rise-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  /* Centered dialog entrance — a quiet settle, never a bounce. */
+  .pop-in {
+    animation: pop-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  /* Dropdown menus grow from their anchor corner. */
+  .menu-in {
+    animation: pop-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+    transform-origin: top right;
+  }
 }
+
+@keyframes screen-in {
+  /* Opacity ONLY — a retained transform here (fill-mode both) turns the
+   * screen root into a containing block and breaks position:fixed for
+   * everything inside it (BottomNav, Reels stage, viewers). See the
+   * sticky-nav note at the end of this file. */
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.95) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* Bottom sheets rise from the edge with the same expo-out settle as
+ * screens — this is the class several sheets already referenced but
+ * which was never defined, so they used to snap in with no motion. */
+@keyframes sheet-in {
+  from { opacity: 0.4; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up { animation: sheet-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 @keyframes spin-arc { to { transform: rotate(360deg); } }
 .animate-arc { animation: spin-arc 1.2s linear infinite; }
 
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .animate-fade-in { animation: fade-in 0.8s ease forwards; }
+
+/* Splash (Pass 8): wordmark rests invisible for the first ~0.4s, then
+   fades in with a gentle 0.96 → 1 scale and holds; the overlay itself
+   stays solid until ~86% and fades out by 3.5s. */
+@keyframes splash-word {
+  0% { opacity: 0; transform: scale(0.96); }
+  12% { opacity: 0; transform: scale(0.96); }
+  45% { opacity: 1; transform: scale(1); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.animate-splash-word { animation: splash-word 3.5s ease forwards; }
+
+@keyframes splash-out {
+  0% { opacity: 1; }
+  86% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.animate-splash-out { animation: splash-out 3.5s ease forwards; }
 
 @keyframes slide-down {
   from { opacity: 0; transform: translateY(-8px); }
@@ -267,7 +402,7 @@
   0% { transform: scale(0.85) rotate(-8deg); opacity: 0; }
   35% { transform: scale(1) rotate(-8deg); opacity: 1; }
   60% { transform: scale(1) rotate(6deg); }
-  80% { transform: scale(1.08) rotate(0deg); filter: drop-shadow(0 0 40px rgba(214,58,249,0.7)); }
+  80% { transform: scale(1.08) rotate(0deg); filter: drop-shadow(0 0 40px rgba(124,92,255,0.7)); }
   100% { transform: scale(1) rotate(0deg); }
 }
 .animate-unlock { animation: unlock 1.6s ease-out forwards; }
@@ -278,16 +413,16 @@
 }
 .animate-loading-bar { animation: loading-bar 3s ease-in-out forwards; }
 
-/* Private Hub surface — EmberChat near-black with a soft ember bloom */
+/* Private Hub surface — deep teal-black with a soft teal bloom */
 .hub-chat-bg,
 .hub-screen-bg {
   background:
-    radial-gradient(120% 55% at 50% 0%, color-mix(in oklab, #ff2e3f 12%, transparent) 0%, transparent 60%),
-    linear-gradient(180deg, #0b0a0d 0%, #08080a 40%, #050506 100%);
+    radial-gradient(120% 55% at 50% 0%, color-mix(in oklab, var(--gold) 13%, transparent) 0%, transparent 60%),
+    linear-gradient(180deg, color-mix(in oklab, var(--gold) 7%, var(--background)) 0%, var(--background) 45%, #000000 100%);
 }
 .hub-bubble-mine {
-  background-image: linear-gradient(135deg, #ff2e3f 0%, #d31220 100%);
-  box-shadow: 0 6px 18px -10px color-mix(in oklab, #ff2e3f 75%, transparent);
+  background-image: linear-gradient(135deg, var(--gold) 0%, var(--gold-dim) 130%);
+  box-shadow: 0 6px 18px -10px color-mix(in oklab, var(--gold) 75%, transparent);
 }
 
 /* ---- Own-message bubble (professional pass) ----
@@ -299,18 +434,19 @@
 .ember-msg {
   position: relative;
   border-radius: 18px;
+  border-bottom-right-radius: 6px;
 }
 .ember-msg-unseen,
 .ember-msg-seen {
   background-image: linear-gradient(135deg, var(--gold) 0%, var(--gold-dim) 130%);
-  box-shadow: 0 6px 18px -12px color-mix(in oklab, var(--gold) 80%, transparent);
+  box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.55);
 }
 .ember-msg-line { display: none; }
 .ember-msg-time-unseen,
 .ember-msg-time-seen { color: rgba(255, 255, 255, 0.75); }
 .hub-bubble-theirs {
-  background: #141418;
-  border: 1px solid color-mix(in oklab, #ffffff 8%, transparent);
+  background: #141419;
+  border: 1px solid color-mix(in oklab, #ffffff 7%, transparent);
 }
 
 /* Typing indicator — 3-dot wave */
@@ -355,9 +491,9 @@
 .ember-msg-unseen,
 .ember-msg-seen {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -10px 18px -12px rgba(0, 0, 0, 0.35),
-    0 8px 20px -12px color-mix(in oklab, var(--gold) 85%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -10px 18px -12px rgba(0, 0, 0, 0.3),
+    0 8px 20px -12px rgba(0, 0, 0, 0.6);
 }
 .hub-bubble-theirs {
   box-shadow:
@@ -374,7 +510,7 @@
 .premium-sheet {
   background:
     radial-gradient(120% 60% at 50% 0%, color-mix(in oklab, var(--gold) 9%, transparent) 0%, transparent 55%),
-    linear-gradient(180deg, #121216 0%, #0b0b0e 100%);
+    linear-gradient(180deg, var(--card) 0%, var(--background) 100%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 -18px 44px -18px rgba(0, 0, 0, 0.9);
@@ -394,7 +530,7 @@
 .call-stage-bg {
   background:
     radial-gradient(90% 45% at 50% 0%, color-mix(in oklab, var(--gold) 16%, transparent) 0%, transparent 60%),
-    radial-gradient(70% 40% at 50% 100%, rgba(20, 20, 60, 0.35) 0%, transparent 65%),
+    radial-gradient(70% 40% at 50% 100%, color-mix(in oklab, var(--gold) 22%, transparent) 0%, transparent 65%),
     linear-gradient(180deg, #0b0b10 0%, #060608 55%, #040405 100%);
 }
 .call-ctrl-label {
@@ -402,4 +538,127 @@
   font-weight: 500;
   letter-spacing: 0.04em;
   color: rgba(255, 255, 255, 0.72);
+}
+
+/* ---- Premium Themes decor (2026-12-08) ----
+ * The black Default keeps the calm near-black bloom from the base body
+ * rule. The two premium presets add their photo's atmosphere app-wide:
+ * Purple Premium gets a deep violet nebula glow; Pink Premium gets a soft
+ * sakura bloom. Driven by html[data-app-theme] set in chat-theme.ts. */
+html[data-app-theme="purple-premium"] body {
+  background-image:
+    radial-gradient(90% 42% at 85% 0%, rgba(217, 70, 239, 0.16) 0%, transparent 55%),
+    radial-gradient(120% 55% at 50% 0%, rgba(124, 58, 237, 0.22) 0%, transparent 60%),
+    radial-gradient(70% 35% at 8% 100%, rgba(88, 28, 180, 0.18) 0%, transparent 60%);
+}
+html[data-app-theme="pink-premium"] body {
+  background-image:
+    radial-gradient(90% 42% at 88% 0%, rgba(255, 143, 171, 0.20) 0%, transparent 55%),
+    radial-gradient(120% 55% at 50% 0%, rgba(255, 92, 138, 0.15) 0%, transparent 60%),
+    radial-gradient(70% 35% at 5% 100%, rgba(176, 35, 79, 0.16) 0%, transparent 60%);
+}
+
+/* Verified badge (social layer) — the reference photo's blue tick. */
+.verified-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #1d9bf0;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+/* ---- Pass 3 (2026-12-08): smoothness + accessibility + feedback ----
+ * Page transitions, skeleton shimmer, image fade-in, heart bursts,
+ * reduced-motion + high-contrast support driven by lib/prefs.tsx. */
+@keyframes page-in {
+  /* Opacity ONLY — see the screen-in note: a transform kept by
+   * fill-mode:both on the hub's page wrapper breaks position:fixed
+   * descendants (the bottom nav scrolled away with the page). */
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.page-in { animation: page-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes shimmer {
+  0% { background-position: -400px 0; }
+  100% { background-position: 400px 0; }
+}
+.skeleton {
+  background: linear-gradient(100deg, rgba(255,255,255,0.05) 40%, rgba(255,255,255,0.12) 50%, rgba(255,255,255,0.05) 60%);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+@keyframes img-in {
+  from { opacity: 0; transform: scale(1.015); }
+  to { opacity: 1; transform: scale(1); }
+}
+.img-in { animation: img-in 0.45s ease-out both; }
+
+@keyframes heart-burst {
+  0% { opacity: 0; transform: scale(0.3); }
+  25% { opacity: 1; transform: scale(1.25); }
+  55% { transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(1.1) translateY(-14px); }
+}
+.heart-burst { animation: heart-burst 0.8s ease-out both; }
+
+@keyframes float-up {
+  0% { opacity: 0; transform: translateY(6px) scale(0.6); }
+  15% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-120px) scale(1.15); }
+}
+.float-up { animation: float-up 1.6s ease-out both; }
+
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+.spin-slow { animation: spin-slow 0.9s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-contrast="high"] {
+  --muted-foreground: #c9c9d4;
+  --border: color-mix(in oklab, var(--gold) 45%, transparent);
+}
+
+/* ---- Long-press copy/paste suppression + sticky nav (2026-12-08) ----
+ * The user hated the browser's native text-selection / copy-paste popup
+ * appearing on long-press anywhere in the app. So: the whole app shell is
+ * non-selectable with the iOS/Android long-press callout disabled —
+ * EXCEPT chat message bubbles (copying a chat message is a real feature,
+ * alongside the app's own long-press action sheet) and form fields.
+ * These rules are unlayered on purpose: they must beat Tailwind's layered
+ * utilities, and the bubble/field exceptions below out-rank the blanket
+ * `*` rule by specificity. */
+* {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.hub-bubble-mine,
+.hub-bubble-theirs,
+.ember-msg,
+.hub-bubble-mine *,
+.hub-bubble-theirs *,
+.ember-msg * {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
 }

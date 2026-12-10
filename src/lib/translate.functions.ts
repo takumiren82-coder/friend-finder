@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { serverFnRateLimitOk } from "./ratelimit";
 
 // Live call translation — server side.
 //
@@ -31,8 +32,13 @@ const STT_HINT: Record<string, string> = {
   ur: "ur",
 };
 
+// Cap: ~120 s of 16 kHz mono WAV (≈3.8 MB → ≈5.2 M base64 chars). Real
+// segments are a few seconds (partial flush ≈ every 2.2 s); the cap only
+// rejects abuse/mistakes.
+const MAX_AUDIO_BASE64_LEN = 5_500_000;
+
 const Input = z.object({
-  audioBase64: z.string().min(64),
+  audioBase64: z.string().min(64).max(MAX_AUDIO_BASE64_LEN),
   from: z.enum(["en", "fil", "ja", "ko", "zh", "hi", "ur"]),
   to: z.enum(["en", "fil", "ja", "ko", "zh", "hi", "ur"]),
   script: z.enum(["native", "roman"]).default("native"),
@@ -50,6 +56,11 @@ export type TranslateChunkResult = {
 export const translateSpeechChunk = createServerFn({ method: "POST" })
   .inputValidator((data) => Input.parse(data))
   .handler(async ({ data }): Promise<TranslateChunkResult> => {
+    // Live calls send a segment every ~2.2 s (≈27/min); 90/min leaves
+    // headroom while stopping bulk credit burn from a single IP.
+    if (!(await serverFnRateLimitOk("translate", 90))) {
+      throw new Error("TRANSLATION_CONNECTION_ERROR: too many requests.");
+    }
     const apiKey = process.env["LOVABLE_API_KEY"];
     if (!apiKey) throw new Error("TRANSLATION_CONNECTION_ERROR: AI gateway is not configured.");
 
@@ -72,7 +83,8 @@ export const translateSpeechChunk = createServerFn({ method: "POST" })
     });
     if (!sttRes.ok) {
       const detail = await sttRes.text().catch(() => "");
-      throw new Error(`TRANSLATION_CONNECTION_ERROR: transcription ${sttRes.status} ${detail.slice(0, 200)}`);
+      console.error("[translate] STT error:", sttRes.status, detail.slice(0, 300));
+      throw new Error(`TRANSLATION_CONNECTION_ERROR: transcription ${sttRes.status}`);
     }
     const stt = (await sttRes.json()) as { text?: string };
     const source = (stt.text ?? "").trim();
@@ -111,7 +123,8 @@ export const translateSpeechChunk = createServerFn({ method: "POST" })
     });
     if (!chatRes.ok) {
       const detail = await chatRes.text().catch(() => "");
-      throw new Error(`TRANSLATION_CONNECTION_ERROR: translation ${chatRes.status} ${detail.slice(0, 200)}`);
+      console.error("[translate] chat error:", chatRes.status, detail.slice(0, 300));
+      throw new Error(`TRANSLATION_CONNECTION_ERROR: translation ${chatRes.status}`);
     }
     const chat = (await chatRes.json()) as { choices?: { message?: { content?: string } }[] };
     const translated = (chat.choices?.[0]?.message?.content ?? "").trim();

@@ -16,6 +16,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { AttachSheet, type ViewChoice } from "@/components/AttachSheet";
 import { EmojiPicker } from "@/components/EmojiPicker";
 import { CameraCapture } from "@/components/CameraCapture";
+import { AlafiFace } from "@/components/Alafi";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { CallOverlay } from "@/components/CallOverlay";
 import { MediaBubble } from "@/components/MediaBubble";
@@ -214,6 +215,10 @@ function PrivateHub() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [fabOpen, setFabOpen] = useState(false);
+  // People with a live (unexpired) status in this room — drives the story
+  // row on the inbox. Real data from the `statuses` table only; when the
+  // query returns nothing the row falls back to just You + partner.
+  const [statusPeople, setStatusPeople] = useState<{ sender: string; senderName: string }[]>([]);
   const [coverOn, setCoverOn] = useState(true);
   // True only while the first (uncached) transcript fetch is in flight.
   const [loadingMsgs, setLoadingMsgs] = useState(false);
@@ -478,6 +483,13 @@ function PrivateHub() {
   }, [room, partnerName, presenceName]);
   const displayName = partnerName || presenceName || savedPartner || "Partner";
 
+  // The partner's sender id (first non-me message author) — used to merge
+  // the partner's status entry with their DP/name in the story row.
+  const partnerId = useMemo(
+    () => messages.find((m) => m.sender !== myId)?.sender ?? "",
+    [messages, myId],
+  );
+
   // Chat wallpaper for the message surface (re-read when settings change).
   const wpCss = useMemo(
     () => wallpaperCss(getWallpaper(room)),
@@ -490,6 +502,30 @@ function PrivateHub() {
   useEffect(() => {
     if (!room) return;
     setMyDp(readCachedDp(room, myId));
+  }, [room, myId]);
+
+  // Load who currently has a live status in this room (story row data).
+  useEffect(() => {
+    if (!room) return;
+    let live = true;
+    (async () => {
+      const { data } = await supabase
+        .from("statuses")
+        .select("sender,sender_name,created_at")
+        .eq("room_code", room)
+        .gt("expires_at", new Date().toISOString())
+        .order("created_at", { ascending: false });
+      if (!live || !data) return;
+      const seen = new Map<string, string>();
+      for (const s of data as { sender: string; sender_name: string }[]) {
+        if (s.sender === myId) continue;
+        if (!seen.has(s.sender)) seen.set(s.sender, s.sender_name || "");
+      }
+      setStatusPeople([...seen].map(([sender, senderName]) => ({ sender, senderName })));
+    })();
+    return () => {
+      live = false;
+    };
   }, [room, myId]);
 
   // Derive the latest DP for me and the partner from messages. An empty
@@ -902,8 +938,8 @@ function PrivateHub() {
   // ---- Step 1: ask for name ----
   if (!name) {
     return (
-      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center hub-screen-bg px-6">
-        <div className="ornate-card w-full max-w-sm px-5 py-7 text-center">
+      <div className="hub-screen-bg screen-in flex h-[100dvh] w-screen flex-col items-center justify-center px-6">
+        <div className="ornate-card pop-in w-full max-w-sm px-5 py-7 text-center">
           <h3 className="font-heading text-base font-bold tracking-widest text-gold">WHAT'S YOUR NAME?</h3>
           <p className="mt-2 text-[11px] text-muted-foreground">Saved on this device only.</p>
           <input
@@ -911,9 +947,9 @@ function PrivateHub() {
             onChange={(e) => setNameInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && saveName()}
             placeholder="Enter your name"
-            className="mt-5 w-full rounded-md border border-border bg-card px-3 py-2 text-center text-sm text-foreground outline-none focus:border-gold"
+            className="mt-5 w-full rounded-2xl border border-border bg-card px-4 py-3 text-center text-sm text-foreground outline-none focus:border-gold"
           />
-          <button onClick={saveName} className="gold-btn mt-3 w-full rounded-md py-2.5 text-sm">
+          <button onClick={saveName} className="gold-btn mt-3 w-full rounded-full py-3 text-sm">
             CONTINUE
           </button>
         </div>
@@ -925,11 +961,11 @@ function PrivateHub() {
   // ---- Step 2: create / join room ----
   if (!room) {
     return (
-      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center hub-screen-bg px-6">
-        <div className="ornate-card w-full max-w-sm px-5 py-7 text-center">
+      <div className="hub-screen-bg screen-in flex h-[100dvh] w-screen flex-col items-center justify-center px-6">
+        <div className="ornate-card pop-in w-full max-w-sm px-5 py-7 text-center">
           <h3 className="font-heading text-base font-bold tracking-widest text-gold">PRIVATE ROOM</h3>
           <p className="mt-2 text-[11px] text-muted-foreground">Welcome, {name}.</p>
-          <button onClick={createRoom} className="gold-btn mt-5 w-full rounded-md py-2.5 text-sm">
+          <button onClick={createRoom} className="gold-btn mt-5 w-full rounded-full py-3 text-sm">
             CREATE ROOM
           </button>
           <div className="my-3 text-[11px] text-muted-foreground">— or —</div>
@@ -938,9 +974,9 @@ function PrivateHub() {
             onChange={(e) => setJoinCode(e.target.value)}
             placeholder="Enter 6-digit code"
             inputMode="numeric"
-            className="w-full rounded-md border border-border bg-card px-3 py-2 text-center text-sm tracking-widest text-foreground outline-none focus:border-gold"
+            className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-center text-sm tracking-widest text-foreground outline-none focus:border-gold"
           />
-          <button onClick={joinRoom} className="gold-btn mt-2.5 w-full rounded-md py-2.5 text-sm">
+          <button onClick={joinRoom} className="gold-btn mt-2.5 w-full rounded-full py-3 text-sm">
             JOIN ROOM
           </button>
         </div>
@@ -952,12 +988,12 @@ function PrivateHub() {
   // ---- Step 3: waiting for partner (show code) ----
   if (!partnerPresent && !joined) {
     return (
-      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center hub-screen-bg px-6">
-        <div className="ornate-card w-full max-w-sm px-5 py-8 text-center">
+      <div className="hub-screen-bg screen-in flex h-[100dvh] w-screen flex-col items-center justify-center px-6">
+        <div className="ornate-card pop-in w-full max-w-sm px-5 py-8 text-center">
           <h3 className="font-heading text-xs font-semibold tracking-widest text-gold">ROOM CODE</h3>
           <p className="mt-2 text-[11px] text-muted-foreground">Share this with your partner.</p>
           <div className="my-5 font-heading text-4xl font-bold tracking-[0.3em] text-gold">{room}</div>
-          <button onClick={copyCode} className="gold-btn mx-auto flex items-center gap-2 rounded-md px-4 py-2 text-sm">
+          <button onClick={copyCode} className="gold-btn mx-auto flex items-center gap-2 rounded-full px-5 py-2.5 text-sm">
             {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             {copied ? "COPIED" : "COPY"}
           </button>
@@ -995,77 +1031,174 @@ function PrivateHub() {
           ? unread > 0
           : false;
     const showRow = matchesSearch && matchesFilter;
+    const partnerHasStatus = statusPeople.some((p) => p.sender === partnerId);
+    const otherStatusPeople = statusPeople.filter((p) => p.sender !== partnerId);
+    const goStatus = () =>
+      navigate({ to: "/hub/status", search: { reelUrl: undefined, reelId: undefined } });
     return (
-      <div className="hub-screen-bg flex h-[100dvh] w-screen flex-col overflow-hidden">
-        {/* Header */}
-        <header className="flex shrink-0 items-center justify-between px-4 pb-3 pt-4">
-          <h1 className="font-heading text-[22px] font-extrabold tracking-tight text-primary">
-            EmberChat
-          </h1>
-          <div className="flex items-center gap-4">
+      <div className="hub-screen-bg screen-in flex h-[100dvh] w-screen flex-col overflow-hidden">
+        {/* Header — avatar + greeting + round glass actions */}
+        <header className="flex shrink-0 items-center gap-3 px-5 pb-3 pt-5">
+          <button
+            onClick={() => setDpOpen(true)}
+            aria-label="Your profile photo"
+            className="press shrink-0"
+          >
+            {myDp ? (
+              <img
+                src={myDp}
+                alt={name ?? "You"}
+                className="h-11 w-11 rounded-full object-cover ring-2 ring-primary/70 ring-offset-2 ring-offset-background"
+              />
+            ) : (
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-secondary font-heading text-base font-semibold text-foreground ring-2 ring-primary/70 ring-offset-2 ring-offset-background">
+                {(name ?? "Y").charAt(0).toUpperCase()}
+              </span>
+            )}
+          </button>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[12px] font-medium text-muted-foreground">
+              Hi, {name}
+            </p>
+            <h1 className="font-heading text-[19px] font-bold tracking-tight text-foreground">
+              EmberChat
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <button
               onClick={() => setSearchOpen((s) => !s)}
               aria-label="Search"
-              className={searchOpen ? "text-primary" : "text-foreground/85"}
+              className={`icon-btn press ${searchOpen ? "text-primary" : ""}`}
             >
-              <Search className="h-[21px] w-[21px]" strokeWidth={1.7} />
+              <Search className="h-[19px] w-[19px]" strokeWidth={1.8} />
+            </button>
+            <button
+              onClick={() => setFabOpen(true)}
+              aria-label="New chat and settings"
+              className="icon-btn press"
+            >
+              <Plus className="h-5 w-5" strokeWidth={2} />
             </button>
           </div>
         </header>
 
         {searchOpen && (
-          <div className="shrink-0 px-4 pb-2">
+          <div className="shrink-0 px-5 pb-3">
             <input
               autoFocus
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Search chats"
-              className="w-full rounded-full border border-border bg-card px-4 py-2 text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+              className="w-full rounded-full border border-border bg-card px-4 py-2.5 text-[14px] text-foreground outline-none placeholder:text-muted-foreground"
             />
           </div>
         )}
 
-        {/* Snap circles */}
-        <div className="shrink-0 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
+        {/* Story / status row — own status first (with +), then the partner,
+            then anyone else with a live status (real `statuses` rows). */}
+        <div className="shrink-0 overflow-x-auto px-5 pb-4 pt-1 [scrollbar-width:none]">
           <div className="flex gap-4">
-            {[
-              { key: "you", label: "You", dp: myDp, nm: name ?? "You", ring: true },
-              { key: "partner", label: displayName, dp: partnerDp, nm: displayName, ring: true },
-            ].map((p) => (
-              <button
-                key={p.key}
-                onClick={() =>
-                  p.key === "you"
-                    ? setDpOpen(true)
-                    : p.dp
-                      ? setViewerDp({ url: p.dp, name: p.nm })
-                      : navigate({ to: "/hub/status", search: { reelUrl: undefined, reelId: undefined } })
-                }
-                className="flex w-[58px] shrink-0 flex-col items-center gap-1.5"
-              >
-                <span className={`ember-ring ${p.ring ? "" : "ember-ring-seen"} block`}>
-                  {p.dp ? (
-                    <img
-                      src={p.dp}
-                      alt={p.nm}
-                      className="h-[52px] w-[52px] rounded-full border-2 border-background object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full border-2 border-background bg-secondary font-heading text-base font-semibold text-foreground">
-                      {p.nm.charAt(0).toUpperCase()}
-                    </span>
-                  )}
+            <button
+              onClick={goStatus}
+              className="press rise-in flex w-[72px] shrink-0 flex-col items-center gap-2"
+            >
+              <span className="relative block">
+                {myDp ? (
+                  <img
+                    src={myDp}
+                    alt={name ?? "You"}
+                    className="h-16 w-16 rounded-full border border-white/15 object-cover"
+                  />
+                ) : (
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full border border-white/15 bg-secondary font-heading text-xl font-semibold text-foreground">
+                    {(name ?? "Y").charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-[2.5px] border-background bg-primary text-primary-foreground">
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2.6} />
                 </span>
-                <span className="w-full truncate text-center text-[11px] text-muted-foreground">
-                  {p.label}
+              </span>
+              <span className="w-full truncate text-center text-[12px] text-muted-foreground">
+                Your status
+              </span>
+            </button>
+
+            <button
+              onClick={() =>
+                partnerHasStatus
+                  ? goStatus()
+                  : partnerDp
+                    ? setViewerDp({ url: partnerDp, name: displayName })
+                    : goStatus()
+              }
+              className="press rise-in flex w-[72px] shrink-0 flex-col items-center gap-2"
+              style={{ animationDelay: "45ms" }}
+            >
+              <span className={`block ${partnerHasStatus ? "ember-ring" : "ember-ring ember-ring-seen"}`}>
+                {partnerDp ? (
+                  <img
+                    src={partnerDp}
+                    alt={displayName}
+                    className="h-16 w-16 rounded-full border-2 border-background object-cover"
+                  />
+                ) : (
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-background bg-secondary font-heading text-xl font-semibold text-foreground">
+                    {displayName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+              </span>
+              <span className="w-full truncate text-center text-[12px] text-muted-foreground">
+                {displayName}
+              </span>
+            </button>
+
+            {otherStatusPeople.map((p, i) => (
+              <button
+                key={p.sender}
+                onClick={goStatus}
+                className="press rise-in flex w-[72px] shrink-0 flex-col items-center gap-2"
+                style={{ animationDelay: `${90 + i * 45}ms` }}
+              >
+                <span className="ember-ring block">
+                  <span className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-background bg-secondary font-heading text-xl font-semibold text-foreground">
+                    {(p.senderName || "?").charAt(0).toUpperCase()}
+                  </span>
+                </span>
+                <span className="w-full truncate text-center text-[12px] text-muted-foreground">
+                  {p.senderName || "Status"}
                 </span>
               </button>
             ))}
           </div>
         </div>
 
+        {/* Segmented tab row — Chats (this screen) / Status / Reels */}
+        <div className="shrink-0 px-5 pb-3">
+          <div className="flex rounded-full border border-white/[0.08] bg-white/[0.04] p-1 backdrop-blur-xl">
+            <button
+              aria-current="page"
+              className="flex-1 rounded-full py-2 text-[13px] font-semibold text-primary-foreground"
+              style={{ background: "var(--gradient-primary)" }}
+            >
+              Chats
+            </button>
+            <button
+              onClick={goStatus}
+              className="press flex-1 rounded-full py-2 text-[13px] font-semibold text-muted-foreground"
+            >
+              Status
+            </button>
+            <button
+              onClick={() => navigate({ to: "/hub/reels" })}
+              className="press flex-1 rounded-full py-2 text-[13px] font-semibold text-muted-foreground"
+            >
+              Reels
+            </button>
+          </div>
+        </div>
+
         {/* Filter bar */}
-        <div className="shrink-0 overflow-x-auto px-4 pb-3 [scrollbar-width:none]">
+        <div className="shrink-0 overflow-x-auto px-5 pb-3 [scrollbar-width:none]">
           <div className="flex gap-2">
             {filters.map((f) => (
               <button
@@ -1078,7 +1211,7 @@ function PrivateHub() {
                 {f === "Unread" && unread > 0 && (
                   <span
                     className={`flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
-                      inboxFilter === "Unread" ? "bg-white text-primary" : "bg-primary text-white"
+                      inboxFilter === "Unread" ? "bg-[#03211c] text-primary" : "bg-primary text-primary-foreground"
                     }`}
                   >
                     {unread}
@@ -1089,73 +1222,104 @@ function PrivateHub() {
           </div>
         </div>
 
-        {/* Chat list */}
-        <div className="flex-1 overflow-y-auto px-2">
-          {showRow ? (
+        {/* Chat list — one big glass card, rows inside it */}
+        <div className="flex-1 overflow-y-auto px-5 pb-4">
+          <div className="glass-card rise-in rounded-[28px] p-2" style={{ animationDelay: "80ms" }}>
+            {/* Alafi — pinned AI conversation, always on top of the list.
+                Opens her full chat + settings (her control room). */}
             <button
-              onClick={openRoom}
-              className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors active:bg-secondary/60"
+              onClick={() => navigate({ to: "/hub/alafi" })}
+              className="press flex w-full items-center gap-3.5 rounded-[22px] px-3 py-4 text-left transition-colors duration-200 hover:bg-white/[0.03]"
             >
-              <div className="relative shrink-0">
-                {partnerDp ? (
-                  <img
-                    src={partnerDp}
-                    alt={displayName}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewerDp({ url: partnerDp, name: displayName });
-                    }}
-                    className="h-12 w-12 cursor-pointer rounded-full object-cover"
-                  />
-                ) : (
-                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-secondary font-heading text-lg font-semibold text-foreground">
-                    {displayName.charAt(0).toUpperCase()}
-                  </span>
-                )}
-                {(partnerOnline || partnerPresent) && (
-                  <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background bg-emerald-400" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-heading text-[15px] font-semibold text-foreground">
-                    {displayName}
-                  </span>
-                  {last && (
-                    <span
-                      className={`shrink-0 text-[11px] ${unread > 0 ? "text-primary" : "text-muted-foreground"}`}
-                    >
-                      {formatIST(last.created_at)}
+              <span className="relative shrink-0">
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-violet-300 to-purple-600 ring-1 ring-[var(--gold)]/60">
+                  <AlafiFace size={46} />
+                </span>
+                <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-emerald-400" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="flex items-center gap-1.5 truncate font-heading text-[16px] font-semibold text-foreground">
+                    Alafi
+                    <span className="rounded-full bg-[var(--gold)]/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-gold">
+                      AI
                     </span>
-                  )}
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span
-                    className={`truncate text-[13px] ${partnerTyping ? "text-primary" : "text-muted-foreground"}`}
-                  >
-                    {preview}
                   </span>
-                  {unread > 0 && (
-                    <span className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-white">
-                      {unread}
-                    </span>
-                  )}
-                </div>
-              </div>
+                  <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Pinned
+                  </span>
+                </span>
+                <span className="mt-0.5 block truncate text-[13.5px] text-muted-foreground">
+                  NEALTH ki AI dost — kuch bhi poochho, awaaz mein bhi 🌸
+                </span>
+              </span>
             </button>
-          ) : (
-            <p className="px-4 pt-8 text-center text-[13px] text-muted-foreground">
-              No conversations here.
-            </p>
-          )}
+            {showRow ? (
+              <button
+                onClick={openRoom}
+                className="press flex w-full items-center gap-3.5 rounded-[22px] px-3 py-4 text-left transition-colors duration-200 hover:bg-white/[0.03]"
+              >
+                <div className="relative shrink-0">
+                  {partnerDp ? (
+                    <img
+                      src={partnerDp}
+                      alt={displayName}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewerDp({ url: partnerDp, name: displayName });
+                      }}
+                      className="h-14 w-14 cursor-pointer rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary font-heading text-xl font-semibold text-foreground">
+                      {displayName.charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  {(partnerOnline || partnerPresent) && (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-emerald-400" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate font-heading text-[16px] font-semibold text-foreground">
+                      {displayName}
+                    </span>
+                    {last && (
+                      <span
+                        className={`shrink-0 text-[12px] ${unread > 0 ? "font-semibold text-primary" : "text-muted-foreground"}`}
+                      >
+                        {formatIST(last.created_at)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span
+                      className={`truncate text-[14px] ${partnerTyping ? "text-primary" : "text-muted-foreground"}`}
+                    >
+                      {preview}
+                    </span>
+                    {unread > 0 && (
+                      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-primary-foreground">
+                        {unread}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <p className="px-4 py-10 text-center text-[13px] text-muted-foreground">
+                No conversations here.
+              </p>
+            )}
+          </div>
         </div>
 
         {/* FAB */}
         <button
           onClick={() => setFabOpen(true)}
           aria-label="New chat and settings"
-          className="fixed bottom-[86px] right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full text-white shadow-[0_10px_28px_-8px_rgba(255,46,63,0.8)]"
-          style={{ background: "linear-gradient(135deg,#ff2e3f 0%,#d31220 100%)" }}
+          className="press fixed bottom-[86px] right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full text-[#03211c] shadow-[0_18px_34px_-14px_rgba(0,0,0,0.7)]"
+          style={{ background: "linear-gradient(135deg,#14b8a6 0%,#22d3ee 100%)" }}
         >
           <Plus className="h-6 w-6" strokeWidth={2.4} />
         </button>
@@ -1166,7 +1330,7 @@ function PrivateHub() {
             onClick={() => setFabOpen(false)}
           >
             <div
-              className="w-full rounded-t-3xl border-t border-border/60 bg-card px-5 pb-8 pt-4"
+              className="premium-sheet animate-slide-up w-full rounded-t-[28px] border-t border-border/60 px-5 pb-8 pt-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border" />
@@ -1175,7 +1339,7 @@ function PrivateHub() {
                   setFabOpen(false);
                   openRoom();
                 }}
-                className="flex w-full items-center gap-3 rounded-xl px-2 py-3 text-left text-[14px] text-foreground hover:bg-secondary/50"
+                className="press flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left text-[14px] text-foreground hover:bg-secondary/50"
               >
                 <Send className="h-4 w-4 text-gold" />
                 Open chat
@@ -1183,7 +1347,7 @@ function PrivateHub() {
 
 
 
-              <div className="mt-2 rounded-xl border border-border/60 px-3 py-3">
+              <div className="mt-2 rounded-[20px] border border-border/60 px-4 py-3.5">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[14px] font-semibold text-foreground">Novel cover</p>
@@ -1244,11 +1408,15 @@ function PrivateHub() {
           ? "Online"
           : "Offline";
   return (
-    <div className="hub-chat-bg flex h-[100dvh] w-screen flex-col overflow-hidden">
+    <div className="hub-chat-bg screen-in flex h-[100dvh] w-screen flex-col overflow-hidden">
       <Buffering active={loadingMsgs} label="Syncing messages…" />
-      <header className="glass-bar relative flex shrink-0 items-center gap-2.5 border-b border-border/60 px-3 py-1.5">
-        <button onClick={backToInbox} className="text-gold" aria-label="Back">
-          <ArrowLeft className="h-4 w-4" />
+      <header className="glass-bar relative flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+        <button
+          onClick={backToInbox}
+          className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gold transition-colors hover:bg-white/5"
+          aria-label="Back"
+        >
+          <ArrowLeft className="h-5 w-5" />
         </button>
         <button
           type="button"
@@ -1260,10 +1428,10 @@ function PrivateHub() {
             <img
               src={partnerDp}
               alt={displayName}
-              className="h-9 w-9 rounded-full border-2 border-gold object-cover"
+              className="h-10 w-10 rounded-full border-2 border-gold object-cover"
             />
           ) : (
-            <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-gold bg-secondary font-heading text-sm text-gold">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-gold bg-secondary font-heading text-sm text-gold">
               {displayName.charAt(0).toUpperCase()}
             </span>
           )}
@@ -1272,11 +1440,11 @@ function PrivateHub() {
           )}
         </button>
         <div className="flex min-w-0 flex-1 flex-col leading-tight">
-          <span className="truncate font-heading text-sm font-semibold tracking-wide text-foreground">
+          <span className="truncate font-heading text-[15px] font-semibold tracking-wide text-foreground">
             {displayName}
           </span>
           <span
-            className={`text-[10px] ${
+            className={`text-[11px] ${
               partnerTyping
                 ? "text-primary"
                 : partnerOnline
@@ -1289,30 +1457,30 @@ function PrivateHub() {
         </div>
         <button
           onClick={() => setCall({ mode: "outgoing", peerName: displayName, video: false })}
-          className="text-gold"
+          className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gold transition-colors hover:bg-white/5"
           aria-label="Call"
         >
-          <Phone className="h-4 w-4" />
+          <Phone className="h-[18px] w-[18px]" />
         </button>
         <button
           onClick={() => setCall({ mode: "outgoing", peerName: displayName, video: true })}
-          className="text-gold"
+          className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gold transition-colors hover:bg-white/5"
           aria-label="Video call"
         >
-          <Video className="h-4 w-4" />
+          <Video className="h-5 w-5" />
         </button>
         <div className="relative shrink-0">
           <button
             onClick={() => setHeaderMenuOpen((v) => !v)}
-            className="text-gold"
+            className="press flex h-9 w-9 items-center justify-center rounded-full text-gold transition-colors hover:bg-white/5"
             aria-label="More options"
           >
-            <MoreVertical className="h-4 w-4" />
+            <MoreVertical className="h-5 w-5" />
           </button>
           {headerMenuOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setHeaderMenuOpen(false)} />
-              <div className="premium-sheet absolute right-0 top-8 z-50 w-52 overflow-hidden rounded-2xl border border-border py-1.5">
+              <div className="premium-sheet menu-in absolute right-0 top-8 z-50 w-52 overflow-hidden rounded-2xl border border-border py-1.5">
                 <button
                   onClick={() => {
                     setHeaderMenuOpen(false);
@@ -1374,10 +1542,10 @@ function PrivateHub() {
               onContextMenu={(e) => { e.preventDefault(); if (!deleted) setActionMsg(m); }}
             >
               <div
-                className={`max-w-[78%] px-3 py-2 text-[13px] ${
+                className={`max-w-[78%] px-3.5 py-2.5 text-[14.5px] leading-[1.45] ${
                   mine
                     ? `ember-msg text-white ${seenByPartner ? "ember-msg-seen" : "ember-msg-unseen"}`
-                    : "hub-bubble-theirs rounded-2xl rounded-bl-sm text-foreground"
+                    : "hub-bubble-theirs rounded-[18px] rounded-bl-[6px] text-foreground"
                 }`}
                 style={
                   dragging
@@ -1458,7 +1626,7 @@ function PrivateHub() {
         ))}
         {partnerTyping && (
           <div className="flex justify-start">
-            <div className="hub-bubble-theirs flex items-center gap-1 rounded-2xl rounded-bl-sm px-3 py-2.5">
+            <div className="hub-bubble-theirs flex items-center gap-1 rounded-[18px] rounded-bl-[6px] px-3.5 py-3">
               <span className="typing-dot" style={{ animationDelay: "0ms" }} />
               <span className="typing-dot" style={{ animationDelay: "180ms" }} />
               <span className="typing-dot" style={{ animationDelay: "360ms" }} />
@@ -1566,7 +1734,7 @@ function PrivateHub() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="ornate-card w-full max-w-sm px-6 py-7 text-center"
+            className="ornate-card pop-in w-full max-w-sm px-6 py-7 text-center"
           >
             <h3 className="font-heading text-lg font-bold tracking-widest text-gold">
               LEAVE ROOM?
@@ -1579,7 +1747,7 @@ function PrivateHub() {
             <div className="mt-6 flex gap-3">
               <button
                 onClick={() => setShowLeaveConfirm(false)}
-                className="flex-1 rounded-md border border-border/70 bg-card/60 py-2.5 font-heading text-xs tracking-widest text-foreground hover:bg-card"
+                className="press flex-1 rounded-full border border-border/70 bg-card/60 py-3 font-heading text-xs tracking-widest text-foreground hover:bg-card"
               >
                 CANCEL
               </button>
@@ -1588,7 +1756,7 @@ function PrivateHub() {
                   setShowLeaveConfirm(false);
                   leaveRoom();
                 }}
-                className="gold-btn flex-1 rounded-md py-2.5 text-xs"
+                className="gold-btn flex-1 rounded-full py-3 text-xs"
               >
                 LEAVE ROOM
               </button>
@@ -1698,14 +1866,14 @@ const ChatComposer = memo(
     const hasText = text.trim().length > 0;
 
     return (
-      <div className="flex items-center gap-2 px-2.5 py-2">
-        <div className="flex flex-1 items-center gap-1.5 rounded-full border border-border/60 bg-card/60 py-1.5 pl-1.5 pr-2.5">
+      <div className="flex items-end gap-2 px-3 py-2.5">
+        <div className="flex flex-1 items-center gap-1.5 rounded-full border border-border/60 bg-card/60 py-1.5 pl-1.5 pr-3">
           <button
             onClick={onOpenAttach}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-gold transition-colors hover:bg-secondary/60"
+            className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gold transition-colors hover:bg-secondary/60"
             aria-label="Add attachment"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-5 w-5" />
           </button>
           <input
             ref={inputRef}
@@ -1724,22 +1892,22 @@ const ChatComposer = memo(
             enterKeyHint="send"
             autoComplete="off"
             autoCorrect="on"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent py-1 text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           <button
             onClick={onToggleEmoji}
-            className={`shrink-0 transition-colors ${emojiOpen ? "text-gold" : "text-muted-foreground hover:text-gold"}`}
+            className={`press flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${emojiOpen ? "text-gold" : "text-muted-foreground hover:text-gold"}`}
             aria-label="Emoji"
           >
-            <Smile className="h-4 w-4" />
+            <Smile className="h-5 w-5" />
           </button>
         </div>
         <button
           onClick={submit}
           aria-label={hasText ? "Send" : "Voice message"}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white gold-btn"
+          className="gold-btn flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white"
         >
-          {hasText ? <Send className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          {hasText ? <Send className="h-[18px] w-[18px]" /> : <Mic className="h-5 w-5" />}
         </button>
       </div>
     );

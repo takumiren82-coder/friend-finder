@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Camera,
@@ -7,6 +7,7 @@ import {
   Images,
   Loader2,
   Save,
+  Share2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -29,12 +30,30 @@ export const Route = createFileRoute("/hub/ai-photo")({
 
 const MAX_SIDE = 1024;
 
-type AiStyle = "modern" | "watercolor" | "manga";
+type AiStyle = "modern" | "watercolor" | "manga" | "cyberpunk" | "comic";
 const STYLE_OPTIONS: Array<{ id: AiStyle; label: string }> = [
   { id: "modern", label: "Modern Anime" },
   { id: "watercolor", label: "Soft Watercolor" },
   { id: "manga", label: "Manga" },
+  { id: "cyberpunk", label: "Cyberpunk Neon" },
+  { id: "comic", label: "Comic Pop" },
 ];
+
+// Pass 3: conversion history (last 8 results kept on-device).
+const HISTORY_KEY = "nealth_ai_photo_history_v1";
+interface HistoryItem {
+  id: string;
+  result: string;
+  style: AiStyle;
+  at: number;
+}
+function loadHistory(): HistoryItem[] {
+  try {
+    return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]") as HistoryItem[];
+  } catch {
+    return [];
+  }
+}
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement>((res, rej) => {
@@ -86,10 +105,25 @@ function AiPhotoStyle() {
   const [result, setResult] = useState<string | null>(null); // data URL of AI image
   const [style, setStyle] = useState<AiStyle>("modern");
   const [busy, setBusy] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+
+  // Live seconds counter while a conversion is running, so the AFTER box
+  // shows real progress instead of a blank placeholder.
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(0);
+      return;
+    }
+    const t = setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [busy]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [showCamera, setShowCamera] = useState(false);
+  // Pass 3: before/after compare slider + conversion history + share.
+  const [compare, setCompare] = useState(50);
+  const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
 
   const reset = () => {
     setOriginal(null);
@@ -128,7 +162,16 @@ function AiPhotoStyle() {
     try {
       const { b64, mimeType } = await downscaleToBase64(original);
       const res = await runStylize({ data: { imageBase64: b64, mimeType, style } });
-      setResult(`data:${res.mimeType};base64,${res.b64}`);
+      const url = `data:${res.mimeType};base64,${res.b64}`;
+      setResult(url);
+      setCompare(50);
+      setHistory((prev) => {
+        const next = [{ id: `h-${Date.now()}`, result: url, style, at: Date.now() }, ...prev].slice(0, 8);
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        } catch { /* storage full — history is a nicety */ }
+        return next;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Conversion failed. Please try again.");
     } finally {
@@ -163,8 +206,28 @@ function AiPhotoStyle() {
     }
   };
 
+  const shareResult = async () => {
+    if (!result) return;
+    try {
+      const blob = base64ToBlob(result.split(",")[1] ?? "", result.slice(5, result.indexOf(";")) || "image/png");
+      const file = new File([blob], "ai-photo-style.png", { type: blob.type || "image/png" });
+      const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+      if (nav.canShare?.({ files: [file] })) {
+        await nav.share({ files: [file], title: "My NEALTH AI Photo" });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ title: "My NEALTH AI Photo", text: "Made with NEALTH AI Photo ✨" });
+        return;
+      }
+      setNote("Sharing isn't supported here — use Download instead.");
+    } catch {
+      /* user cancelled the share sheet */
+    }
+  };
+
   return (
-    <div className="hub-screen-bg min-h-screen pb-28">
+    <div className="hub-screen-bg screen-in min-h-screen pb-28">
       <div className="mx-auto max-w-2xl px-4 pt-4">
         <header className="mb-4 flex items-center gap-3">
           <button onClick={() => navigate({ to: "/hub" })} aria-label="Back" className="text-foreground">
@@ -232,11 +295,26 @@ function AiPhotoStyle() {
                     className="aspect-[3/4] w-full rounded-lg object-cover"
                   />
                 ) : (
-                  <div className="flex aspect-[3/4] w-full items-center justify-center rounded-lg border border-dashed border-white/15 text-center text-[11px] text-muted-foreground">
+                  <div className="flex aspect-[3/4] w-full items-center justify-center rounded-lg border border-dashed border-white/15 px-4 text-center text-[11px] text-muted-foreground">
                     {busy ? (
-                      <span className="inline-flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" /> Painting…
-                      </span>
+                      <div className="flex w-full flex-col items-center gap-2.5">
+                        <Loader2 className="h-7 w-7 animate-spin text-gold" />
+                        <p className="text-xs font-semibold text-foreground">
+                          Painting your anime version…
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {elapsed}s elapsed · usually takes 10–30 seconds
+                        </p>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-1000"
+                            style={{ width: `${Math.min(92, 6 + elapsed * 3)}%` }}
+                          />
+                        </div>
+                        <p className="animate-pulse text-[10px] tracking-wide text-muted-foreground">
+                          Drawing lines · Adding colors · Final touches
+                        </p>
+                      </div>
                     ) : (
                       "Your anime version will appear here"
                     )}
@@ -247,6 +325,40 @@ function AiPhotoStyle() {
                 </figcaption>
               </figure>
             </div>
+
+            {result && (
+              <div>
+                <p className="mb-2 text-[11px] font-semibold tracking-widest text-muted-foreground">
+                  COMPARE — DRAG TO WIPE
+                </p>
+                <div className="relative overflow-hidden rounded-lg">
+                  <img src={result} alt="AI styled full" className="aspect-[3/4] w-full object-cover" />
+                  <div className="absolute inset-0 overflow-hidden" style={{ width: `${compare}%` }}>
+                    <img
+                      src={original}
+                      alt="Original full"
+                      className="aspect-[3/4] h-full object-cover"
+                      style={{ width: `${(100 / Math.max(compare, 1)) * 100}%`, maxWidth: "none" }}
+                    />
+                  </div>
+                  <div
+                    className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_12px_rgba(0,0,0,0.8)]"
+                    style={{ left: `${compare}%` }}
+                  />
+                  <span className="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white">BEFORE</span>
+                  <span className="absolute right-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white">AFTER</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={compare}
+                    onChange={(e) => setCompare(Number(e.target.value))}
+                    aria-label="Compare before and after"
+                    className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <p className="mb-2 text-[11px] font-semibold tracking-widest text-muted-foreground">
@@ -300,6 +412,12 @@ function AiPhotoStyle() {
                     Save to Gallery
                   </button>
                   <button
+                    onClick={() => void shareResult()}
+                    className="inline-flex items-center gap-2 rounded-md border border-white/15 px-5 py-2.5 text-sm text-foreground"
+                  >
+                    <Share2 className="h-4 w-4" /> Share
+                  </button>
+                  <button
                     onClick={convert}
                     disabled={busy}
                     className="inline-flex items-center gap-2 rounded-md border border-white/15 px-5 py-2.5 text-sm text-foreground disabled:opacity-60"
@@ -318,11 +436,50 @@ function AiPhotoStyle() {
             </div>
           </div>
         )}
+        {history.length > 0 && (
+          <div className="mt-6">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-[11px] font-semibold tracking-widest text-muted-foreground">
+                RECENT CONVERSIONS
+              </p>
+              <button
+                type="button"
+                className="text-[11px] font-medium text-muted-foreground underline-offset-2 hover:underline"
+                onClick={() => {
+                  setHistory([]);
+                  try { localStorage.removeItem(HISTORY_KEY); } catch { /* ignore */ }
+                }}
+              >
+                Clear history
+              </button>
+            </div>
+            <div className="scrollbar-none -mx-4 flex gap-2.5 overflow-x-auto px-4 pb-1">
+              {history.map((h) => (
+                <button
+                  key={h.id}
+                  type="button"
+                  className="press shrink-0 text-left"
+                  onClick={() => {
+                    setResult(h.result);
+                    setStyle(h.style);
+                    if (!original) setOriginal(h.result);
+                    setNote(`Restored your ${STYLE_OPTIONS.find((s) => s.id === h.style)?.label ?? ""} conversion.`);
+                  }}
+                >
+                  <img src={h.result} alt="" className="h-24 w-[72px] rounded-lg object-cover" loading="lazy" />
+                  <span className="mt-1 block text-center text-[10px] text-muted-foreground">
+                    {STYLE_OPTIONS.find((s) => s.id === h.style)?.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPick} />
       {showCamera && <CameraCapture onClose={() => setShowCamera(false)} onCapture={onCapture} />}
-      <BottomNav active="ai" />
+      <BottomNav active="gallery" />
     </div>
   );
 }

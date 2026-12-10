@@ -19,6 +19,7 @@ interface Peer {
 
 export function useVoiceMesh(room: string, myId: string, active: boolean) {
   const [micOn, setMicOn] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [speaking, setSpeaking] = useState<Record<string, boolean>>({});
   const peersRef = useRef<Map<string, Peer>>(new Map());
@@ -53,31 +54,41 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
       audioElsRef.current.set(peerId, el);
       document.body.appendChild(el);
     }
-    el.srcObject = stream;
+    if (el.srcObject !== stream) el.srcObject = stream;
     el.muted = !speakerRef.current;
     void el.play().catch(() => {});
     try {
-      const ac = ctx();
-      const an = ac.createAnalyser();
-      an.fftSize = 512;
-      ac.createMediaStreamSource(stream).connect(an);
       const p = peersRef.current.get(peerId);
-      if (p) p.analyser = an;
+      if (p && !p.analyser) {
+        const ac = ctx();
+        void ac.resume().catch(() => {});
+        const an = ac.createAnalyser();
+        an.fftSize = 512;
+        ac.createMediaStreamSource(stream).connect(an);
+        p.analyser = an;
+      }
     } catch {
       /* meter is optional */
     }
   }, []);
 
   const ensureLocal = useCallback(async (): Promise<MediaStream | null> => {
-    if (localRef.current) return localRef.current;
+    // A cached stream is only usable while its mic track is still live —
+    // the OS can end it (permission revoked, device unplugged), and sending
+    // an ended track is silent for everyone.
+    const cached = localRef.current?.getAudioTracks()[0];
+    if (localRef.current && cached && cached.readyState === "live") return localRef.current;
+    localRef.current = null;
     try {
       const s = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         video: false,
       });
       localRef.current = s;
+      setMicError(null);
       try {
         const ac = ctx();
+        void ac.resume().catch(() => {});
         const an = ac.createAnalyser();
         an.fftSize = 512;
         ac.createMediaStreamSource(s).connect(an);
@@ -86,7 +97,12 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
         /* optional */
       }
       return s;
-    } catch {
+    } catch (err) {
+      setMicError(
+        err instanceof DOMException && err.name === "NotAllowedError"
+          ? "Mic permission is blocked. Allow microphone access in your browser settings, then tap the mic again."
+          : "Couldn't start your mic. Check that no other app is using it, then try again.",
+      );
       return null;
     }
   }, []);
@@ -108,16 +124,22 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
       const local = localRef.current?.getAudioTracks()[0];
       if (local && peer.sender) void peer.sender.replaceTrack(local);
       pc.ontrack = (e) => {
-        e.streams[0]?.getAudioTracks().forEach((t) => {
-          if (!peer.stream.getTracks().includes(t)) peer.stream.addTrack(t);
-        });
+        // Use e.track, NOT e.streams[0]: our senders are bare transceivers
+        // fed via replaceTrack(), so tracks are signalled with no stream
+        // association and spec-compliant browsers deliver ontrack with an
+        // EMPTY e.streams array. Reading only e.streams[0] silently dropped
+        // every remote track — the connection looked live but nobody could
+        // hear anybody. Adding e.track to our own stream fixes playback in
+        // every browser.
+        if (!peer.stream.getTracks().includes(e.track)) peer.stream.addTrack(e.track);
+        e.track.onunmute = () => attachAudio(peerId, peer.stream);
         attachAudio(peerId, peer.stream);
       };
       pc.onicecandidate = (e) => {
         if (e.candidate) send("v-ice", { to: peerId, candidate: e.candidate.toJSON() });
       };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "failed") {
+        if (pc.connectionState === "failed" && pc.signalingState === "stable") {
           void (async () => {
             try {
               const offer = await pc.createOffer({ iceRestart: true });
@@ -134,15 +156,36 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
     [attachAudio, send],
   );
 
+  // Make sure a peer's sender actually carries the live mic track before we
+  // negotiate — replaceTrack is async, and an offer/answer generated before
+  // it lands can leave the peer sending nothing.
+  const ensureSenderTrack = useCallback(async (peer: Peer) => {
+    const track = localRef.current?.getAudioTracks()[0];
+    const sender = peer.sender ?? peer.pc.getSenders()[0];
+    if (sender) peer.sender = sender;
+    if (track && sender && sender.track !== track) {
+      try {
+        await sender.replaceTrack(track);
+      } catch {
+        /* same-kind audio replace should not need renegotiation */
+      }
+    }
+  }, []);
+
   const offerTo = useCallback(
     async (peerId: string) => {
-      const { pc } = getPeer(peerId);
-      if (pc.signalingState !== "stable") return;
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      send("v-offer", { to: peerId, sdp: offer });
+      const peer = getPeer(peerId);
+      if (peer.pc.signalingState !== "stable") return;
+      try {
+        await ensureSenderTrack(peer);
+        const offer = await peer.pc.createOffer();
+        await peer.pc.setLocalDescription(offer);
+        send("v-offer", { to: peerId, sdp: offer });
+      } catch {
+        /* a later join/restart will retry */
+      }
     },
-    [getPeer, send],
+    [getPeer, ensureSenderTrack, send],
   );
 
   useEffect(() => {
@@ -179,22 +222,43 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
         const p = payload as { from: string; to: string; sdp: RTCSessionDescriptionInit };
         if (p.to !== myId) return;
         void (async () => {
-          const { pc } = getPeer(p.from);
-          await pc.setRemoteDescription(new RTCSessionDescription(p.sdp));
-          await flushIce(p.from);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          send("v-answer", { to: p.from, sdp: answer });
+          try {
+            const peer = getPeer(p.from);
+            const pc = peer.pc;
+            // Glare guard (perfect negotiation, matching the "smaller id
+            // offers" rule): if we also have an offer outstanding, the
+            // smaller id's offer wins — they ignore ours; we (larger id)
+            // roll ours back and answer theirs. Without this, simultaneous
+            // ICE-restart offers made setRemoteDescription throw and the
+            // pair stayed muted forever.
+            if (pc.signalingState === "have-local-offer") {
+              if (myId < p.from) return;
+              await pc.setLocalDescription({ type: "rollback" });
+            }
+            if (pc.signalingState !== "stable" && pc.signalingState !== "have-remote-offer") return;
+            await pc.setRemoteDescription(new RTCSessionDescription(p.sdp));
+            await flushIce(p.from);
+            await ensureSenderTrack(peer);
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            send("v-answer", { to: p.from, sdp: answer });
+          } catch {
+            /* a later offer/restart will retry */
+          }
         })();
       })
       .on("broadcast", { event: "v-answer" }, ({ payload }) => {
         const p = payload as { from: string; to: string; sdp: RTCSessionDescriptionInit };
         if (p.to !== myId) return;
         void (async () => {
-          const peer = peersRef.current.get(p.from);
-          if (!peer || peer.pc.signalingState !== "have-local-offer") return;
-          await peer.pc.setRemoteDescription(new RTCSessionDescription(p.sdp));
-          await flushIce(p.from);
+          try {
+            const peer = peersRef.current.get(p.from);
+            if (!peer || peer.pc.signalingState !== "have-local-offer") return;
+            await peer.pc.setRemoteDescription(new RTCSessionDescription(p.sdp));
+            await flushIce(p.from);
+          } catch {
+            /* ignore */
+          }
         })();
       })
       .on("broadcast", { event: "v-ice" }, ({ payload }) => {
@@ -244,7 +308,7 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
       supabase.removeChannel(ch);
       chRef.current = null;
     };
-  }, [active, room, myId, getPeer, offerTo, send]);
+  }, [active, room, myId, getPeer, offerTo, ensureSenderTrack, send]);
 
   useEffect(() => {
     if (!active) return;
@@ -282,17 +346,13 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
       return;
     }
     const s = await ensureLocal();
-    if (!s) return;
+    if (!s) return; // micError is set by ensureLocal so the UI can explain
     s.getAudioTracks().forEach((t) => (t.enabled = true));
-    const track = s.getAudioTracks()[0];
-    peersRef.current.forEach((p) => {
-      const sender = p.sender ?? p.pc.getSenders()[0];
-      if (sender) void sender.replaceTrack(track);
-    });
+    await Promise.all([...peersRef.current.values()].map((p) => ensureSenderTrack(p)));
     void acRef.current?.resume().catch(() => {});
     micOnRef.current = true;
     setMicOn(true);
-  }, [ensureLocal]);
+  }, [ensureLocal, ensureSenderTrack]);
 
   const toggleSpeaker = useCallback(() => {
     speakerRef.current = !speakerRef.current;
@@ -300,5 +360,5 @@ export function useVoiceMesh(room: string, myId: string, active: boolean) {
     setSpeakerOn(speakerRef.current);
   }, []);
 
-  return { micOn, toggleMic, speakerOn, toggleSpeaker, speaking };
+  return { micOn, toggleMic, micError, speakerOn, toggleSpeaker, speaking };
 }

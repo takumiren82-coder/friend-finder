@@ -671,7 +671,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     <div className="absolute inset-0 z-40 flex items-end bg-black/70 backdrop-blur-sm" onClick={() => setTrOpen(false)}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[85%] w-full overflow-y-auto rounded-t-3xl border-t border-border bg-[#0c0c0f] px-5 pb-8 pt-5"
+        className="premium-sheet animate-slide-up max-h-[85%] w-full overflow-y-auto rounded-t-3xl border-t border-border px-5 pb-8 pt-5"
       >
         <div className="mb-4 flex items-center justify-between">
           <h3 className="font-heading text-sm font-semibold text-foreground">Live translation</h3>
@@ -747,7 +747,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
         </div>
 
         {!voiceStatus.available && (
-          <p className="rounded-xl border border-border bg-[#141417] px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
+          <p className="rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
             Voice-identity preservation is currently unavailable, so translation is delivered as live text while the
             original call audio keeps playing. No generic AI voice is substituted.
           </p>
@@ -803,7 +803,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
     <div className="absolute inset-0 z-30 flex items-end bg-black/70 backdrop-blur-sm" onClick={() => setNoteOpen(false)}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full rounded-t-3xl border-t border-border bg-[#0c0c0f] px-5 pb-8 pt-5"
+        className="premium-sheet animate-slide-up w-full rounded-t-3xl border-t border-border px-5 pb-8 pt-5"
       >
         <div className="mb-3 flex items-center justify-between">
           <h3 className="font-heading text-sm font-semibold text-foreground">Call Note</h3>
@@ -838,10 +838,10 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
               <img
                 src={peerDp}
                 alt={peerName}
-                className="h-[136px] w-[136px] rounded-full border-2 border-primary/70 object-cover shadow-[0_0_70px_-12px_rgba(255,46,63,0.95)]"
+                className="h-[136px] w-[136px] rounded-full border-2 border-primary/70 object-cover shadow-[0_30px_60px_-24px_rgba(0,0,0,0.9)]"
               />
             ) : (
-              <span className="flex h-[136px] w-[136px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] font-heading text-4xl font-semibold text-foreground shadow-[0_0_70px_-12px_rgba(255,46,63,0.95)]">
+              <span className="flex h-[136px] w-[136px] items-center justify-center rounded-full border-2 border-primary bg-secondary font-heading text-4xl font-semibold text-foreground shadow-[0_30px_60px_-24px_rgba(0,0,0,0.9)]">
                 {peerInitial}
               </span>
             )}
@@ -924,10 +924,10 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
               <img
                 src={peerDp}
                 alt={peerName}
-                className="h-[132px] w-[132px] rounded-full border-2 border-primary/70 object-cover shadow-[0_0_60px_-10px_rgba(255,46,63,0.95)]"
+                className="h-[132px] w-[132px] rounded-full border-2 border-primary/70 object-cover shadow-[0_30px_60px_-24px_rgba(0,0,0,0.9)]"
               />
             ) : (
-              <span className="flex h-[132px] w-[132px] items-center justify-center rounded-full border-2 border-primary bg-[#101013] shadow-[0_0_60px_-10px_rgba(255,46,63,0.95)]">
+              <span className="flex h-[132px] w-[132px] items-center justify-center rounded-full border-2 border-primary bg-[#07332b] shadow-[0_30px_60px_-24px_rgba(0,0,0,0.9)]">
                 <span className="flex h-[112px] w-[112px] items-center justify-center rounded-full bg-secondary font-heading text-4xl font-semibold text-foreground">
                   {peerInitial}
                 </span>
@@ -968,7 +968,7 @@ export function CallOverlay({ room, myId, peerName, mode, onClose, incomingOffer
       />
       {((swapped && camOff) || (!swapped && !remoteStreamRef.current)) && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#08080a]">
-          <div className="flex h-36 w-36 items-center justify-center rounded-full border-2 border-primary bg-secondary font-heading text-5xl text-foreground shadow-[0_0_60px_-10px_rgba(255,46,63,0.9)]">
+          <div className="flex h-36 w-36 items-center justify-center rounded-full border-2 border-primary bg-secondary font-heading text-5xl text-foreground shadow-[0_30px_60px_-24px_rgba(0,0,0,0.9)]">
             {swapped ? selfInitial : peerInitial}
           </div>
         </div>
