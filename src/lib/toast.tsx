@@ -3,7 +3,7 @@
 // hub layout listens for the window event and renders the stack. Gives the
 // whole app consistent, immediate feedback for actions (copied, saved,
 // reported, voted…) instead of silent state changes.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const EVENT = "nealth-toast";
 
@@ -22,16 +22,38 @@ interface ToastItem {
 
 export function ToastHost() {
   const [items, setItems] = useState<ToastItem[]>([]);
+  // Pass 12 (2026-12-10): dedupe — the same message fired repeatedly (e.g.
+  // tapping a disabled-looking button again and again) used to stack up to
+  // 3 identical pills on screen. Now an identical visible toast is kept
+  // once and only its dismiss timer is refreshed.
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
+    const timersMap = timers.current;
     const onToast = (e: Event) => {
       const message = (e as CustomEvent<string>).detail;
       if (!message) return;
+      const existing = timersMap.get(message);
+      if (existing) {
+        clearTimeout(existing);
+        timersMap.set(
+          message,
+          setTimeout(() => {
+            timersMap.delete(message);
+            setItems((prev) => prev.filter((t) => t.message !== message));
+          }, 2600),
+        );
+        return;
+      }
       const id = Date.now() + Math.random();
       setItems((prev) => [...prev.slice(-2), { id, message }]);
-      setTimeout(() => {
-        setItems((prev) => prev.filter((t) => t.id !== id));
-      }, 2600);
+      timersMap.set(
+        message,
+        setTimeout(() => {
+          timersMap.delete(message);
+          setItems((prev) => prev.filter((t) => t.id !== id));
+        }, 2600),
+      );
     };
     window.addEventListener(EVENT, onToast);
     return () => window.removeEventListener(EVENT, onToast);

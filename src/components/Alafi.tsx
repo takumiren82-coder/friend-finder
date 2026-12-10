@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageCircle, Mic, MicOff, Volume2, VolumeX, X } from "lucide-react";
 import { askAlafi, type AlafiMsg } from "@/lib/alafi-chat";
+import { showToast } from "@/lib/toast";
 import {
   ALAFI_LANG_KEY,
   ALAFI_POS_KEY,
@@ -101,6 +102,40 @@ export function AlafiFaceSvgRetired({ size = 56 }: { size?: number }) {
   );
 }
 
+// Pass 12 (2026-12-10, Feature D): the floating orb can be hidden by the
+// user — double-tap the orb, then tap the little × that appears. The
+// choice persists in localStorage and syncs with the Chats list (where
+// the restore button lives on Alafi's pinned row) through a window
+// event — the same bus pattern as lib/extras-store. Hide = frontend
+// only; the Alafi feature/code is never deleted.
+export const ALAFI_ORB_HIDDEN_KEY = "nealth_alafi_orb_hidden";
+const ALAFI_ORB_EVENT = "nealth-alafi-orb";
+
+export function isAlafiOrbHidden(): boolean {
+  try {
+    return localStorage.getItem(ALAFI_ORB_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function setAlafiOrbHidden(hidden: boolean) {
+  try {
+    localStorage.setItem(ALAFI_ORB_HIDDEN_KEY, hidden ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  try {
+    window.dispatchEvent(new CustomEvent<boolean>(ALAFI_ORB_EVENT, { detail: hidden }));
+  } catch {
+    /* ignore */
+  }
+}
+export function onAlafiOrbHiddenChange(cb: (hidden: boolean) => void): () => void {
+  const handler = (e: Event) => cb((e as CustomEvent<boolean>).detail);
+  window.addEventListener(ALAFI_ORB_EVENT, handler);
+  return () => window.removeEventListener(ALAFI_ORB_EVENT, handler);
+}
+
 const GREETING_TEXT =
   "Hellooo! 🌸 Main Alafi hoon. Bas bolo — main sun rahi hoon, aur jawab bhi dungi!";
 
@@ -159,6 +194,12 @@ function readRate(): number {
 
 export function Alafi() {
   const navigate = useNavigate();
+  // Feature D (Pass 12): orb hidden state (persisted) + the × reveal.
+  const [orbHidden, setOrbHidden] = useState<boolean>(() => isAlafiOrbHidden());
+  const [showClose, setShowClose] = useState(false);
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => onAlafiOrbHiddenChange(setOrbHidden), []);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("starting");
   const [userCaption, setUserCaption] = useState("");
@@ -387,6 +428,21 @@ export function Alafi() {
       setPos({ x: nx, y: ny });
     }
   };
+  const hideOrb = useCallback(() => {
+    if (tapTimer.current) {
+      clearTimeout(tapTimer.current);
+      tapTimer.current = null;
+    }
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setShowClose(false);
+    closeVoice();
+    setAlafiOrbHidden(true);
+    showToast("Alafi ka button hide ho gaya — Chats mein Alafi wali row se wapas lao");
+  }, [closeVoice]);
+
   const onPointerUp = () => {
     const d = dragRef.current;
     dragRef.current = null;
@@ -397,10 +453,22 @@ export function Alafi() {
       } catch {
         /* ignore */
       }
-    } else if (voiceOpen) {
-      closeVoice();
+    } else if (tapTimer.current) {
+      // Feature D: second tap inside the double-tap window — cancel the
+      // pending voice toggle and reveal the × that hides the orb.
+      clearTimeout(tapTimer.current);
+      tapTimer.current = null;
+      setShowClose(true);
+      if (closeTimer.current) clearTimeout(closeTimer.current);
+      closeTimer.current = setTimeout(() => setShowClose(false), 4000);
     } else {
-      openVoice();
+      // Single tap keeps its old job (voice open/close), deferred by one
+      // double-tap window (~300ms) so a double-tap can be told apart.
+      tapTimer.current = setTimeout(() => {
+        tapTimer.current = null;
+        if (voiceOpen) closeVoice();
+        else openVoice();
+      }, 300);
     }
   };
 
@@ -418,7 +486,10 @@ export function Alafi() {
 
   return (
     <>
-      {/* Floating draggable ORB — just a round circle (Gemini-style). */}
+      {/* Floating draggable ORB — just a round circle (Gemini-style).
+          Feature D: hidden entirely when the user hid it (restore from
+          the Chats list, Alafi row). */}
+      {!orbHidden && (
       <button
         ref={btnRef}
         onPointerDown={onPointerDown}
@@ -439,6 +510,25 @@ export function Alafi() {
           <span className="h-1.5 w-1.5 rounded-full bg-white" />
         </span>
       </button>
+      )}
+      {/* Feature D: the little × revealed by a double-tap on the orb.
+          Tapping it hides the floating button (persisted choice). */}
+      {!orbHidden && showClose && (
+        <button
+          type="button"
+          aria-label="Alafi ka floating button hatao"
+          onClick={hideOrb}
+          className="press fixed z-[66] flex h-6 w-6 items-center justify-center rounded-full bg-[#e5484d] text-white shadow-lg ring-2 ring-black/40"
+          style={{
+            left: pos.x >= 0 ? pos.x + 46 : undefined,
+            top: pos.y >= 0 ? pos.y - 6 : undefined,
+            right: pos.x < 0 ? 6 : undefined,
+            bottom: pos.y < 0 ? 206 : undefined,
+          }}
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
 
       {/* VOICE SESSION — minimal: orb + live captions + close/mute. */}
       {voiceOpen && (

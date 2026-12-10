@@ -14,8 +14,10 @@ import {
   Send,
   Share2,
   Star,
+  Upload,
   Users,
 } from "lucide-react";
+import { supabase, GALLERY_BUCKET } from "@/lib/supabase";
 import { BottomNav } from "@/components/BottomNav";
 import { searchYouTube, youtubeMeta } from "@/lib/youtube.functions";
 import {
@@ -659,6 +661,45 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
       thumb: "",
     });
 
+  // Pass 12 (Update A): pick a video straight from the phone's gallery.
+  // It uploads into the room's Private Gallery (same bucket + path scheme
+  // as the Gallery tab), refreshes the list and auto-selects the new
+  // video — so Add to Queue lights up without any extra hunting.
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const onDevicePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (fileRef.current) fileRef.current.value = "";
+    if (!file) return;
+    const room = getRoom();
+    if (!room) {
+      showToast("Pehle Chat mein room join karo — video wahi gallery mein jayega");
+      return;
+    }
+    setUploading(true);
+    try {
+      const path = `${room}/${getMyId()}/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_")}`;
+      const { error: upErr } = await supabase.storage
+        .from(GALLERY_BUCKET)
+        .upload(path, file, { upsert: true, contentType: file.type || "video/mp4" });
+      if (upErr) throw upErr;
+      const { items, error } = await listGalleryItems(room);
+      if (!error) {
+        const vids = galleryVideos(items);
+        setGVideos(vids);
+        const mine = vids.find((v) => v.path === path);
+        if (mine) {
+          pickGallery(mine);
+          showToast("Video add ho gaya aur select bhi — ab Add to Queue dabao");
+        }
+      }
+    } catch {
+      showToast("Upload nahi ho paya — net check karke phir try karo");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const useDrive = () => {
     const fid = parseDriveId(driveLink);
     if (!fid) {
@@ -747,13 +788,16 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
     >
       <StepHeader title="Select Video" onBack={onBack} />
       <div className="px-5 pt-4">
-        {/* source tabs: YouTube search vs the room's Private Gallery vs Drive */}
+        {/* source tabs: YouTube search vs the room's Private Gallery.
+            Pass 12 (Update A): the Drive link-paste tab is HIDDEN from
+            the UI on the user's order (hide-don't-delete) — its render
+            branch + useDrive() below stay in the code, only the tab is
+            gone, so the picker always shows real selectable videos. */}
         <div className="flex rounded-full border border-white/10 bg-[#0d0708] p-1">
           {(
             [
               { id: "youtube", label: "YouTube" },
               { id: "gallery", label: "Private Gallery" },
-              { id: "drive", label: "Drive" },
             ] as const
           ).map((t) => (
             <button
@@ -843,6 +887,28 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
               Videos from your shared Memory Vault — everyone in the room watches
               in sync. Long movies stream, they don't download first.
             </p>
+            {/* Pass 12 (Update A): device-gallery picker — choose a video
+                from the phone itself; it lands in the Private Gallery and
+                is auto-selected for the queue. */}
+            <input
+              ref={fileRef}
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={(e) => void onDevicePick(e)}
+            />
+            <button
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading}
+              className="press mb-3 flex w-full items-center justify-center gap-2 rounded-2xl border border-primary/40 bg-primary/10 px-4 py-3 text-[13.5px] font-semibold text-primary disabled:opacity-50"
+            >
+              {uploading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
+              {uploading ? "Upload ho raha hai…" : "Device se video add karo"}
+            </button>
             <div className="space-y-2.5">
               {gVideos === null && !gError && (
                 <p className="py-6 text-center text-[13px] text-neutral-500">
@@ -973,8 +1039,12 @@ function SelectVideo({ onBack, onPicked }: { onBack: () => void; onPicked: (v: W
               onPicked(selected);
               return;
             }
+            // Pass 12 (Update A): sirf message dikhakar mat roko — dabate
+            // hi Private Gallery khol do taaki user ko select karne ke
+            // liye asal videos ki list saamne aa jaye.
+            setSource("gallery");
             setQueueHint(
-              "Pehle ek video chuno — upar YouTube, Private Gallery ya Drive se ek video select karo, phir Add to Queue dabao.",
+              "Gallery khul gayi hai — neeche list se ek video chuno, ya 'Device se video add karo' dabakar phone se video lagao. Video select hote hi ye button chamkega.",
             );
             showToast("Pehle ek video select karo");
           }}

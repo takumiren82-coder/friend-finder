@@ -935,3 +935,171 @@ screen bada karne wale ek jaise DO button the — ek hatana hai.
   baad ke final run ka result push record ke saath).
 - Kuch delete nahi hua: header fullscreen button sirf hide hai,
   Status chooser tiles fallback ke roop mein maujood hain.
+
+## Pass 12 — PIN re-lock, data persistence, Watch Party picker + Pin Queue, Alafi/Panic buttons (2026-12-10, afternoon call)
+
+### A) Bug 1 — Private Hub ka 4-digit PIN re-entry pe nahi maangta tha (lib/prefs.tsx, lib/access-context.tsx)
+- **Root cause:** unlock flag `nealth_unlocked_session` sessionStorage
+  mein ek baar set hota tha aur KABHI clear nahi hota tha. Hub se bahar
+  jaana (Panic / navigation) sirf memory-wala access flag reset karta
+  tha; sessionStorage same-tab navigation aur refresh dono mein zinda
+  rehta hai — isliye HubLayout har re-entry pe `isUnlocked() === true`
+  paata tha aur PIN pad kabhi dikhta hi nahi tha. PIN set karte hi
+  (hub ke andar hote hue) pehli baar unlock ho jana hi poori session
+  ke liye kaafi tha.
+- **Fix:** `clearUnlocked()` joda (prefs.tsx). `grantAccess()` aur
+  `revokeAccess()` (access-context.tsx) dono ab use call karte hain.
+  Grant sirf gate pe hota hai (hub ke andar kabhi nahi), isliye har
+  fresh hub entry pe PIN phir se arm hota hai; Panic dabate hi
+  revoke ke saath unlock mar jata hai. Galat PIN pehle ki tarah
+  reject hota hai (PinLockOverlay untouched). Do main gate passwords
+  wale flow ko haath nahi lagaya. Settings ke Log Out button wala
+  manual sessionStorage cleanup bhi pehle jaisa maujood hai.
+
+### B) Bug 3 — "Registration/data save nahi hota, Panic ke baad sab reset" (routes/hub.index.tsx)
+- **Code audit (koi data-wipe path NAHI mila):** naam/UID/room
+  (lib/identity.ts), UI prefs + PIN hash (lib/prefs.tsx →
+  useLocalState), social/extras — sab localStorage mein hain. Panic
+  handler sirf `revokeAccess()` + navigate karta hai, storage clear
+  nahi karta. Settings ka "Clear Cache" sirf `nealth_cache*` keys
+  udata hai. APK wrapper (nealth-apk MainActivity) mein
+  DomStorage + database dono ON hain, koi cache-clear nahi hai.
+- **Asli code bug jo mila:** chat room ke CREATOR ke liye wapas aane
+  pe `joined` restore nahi hota tha — restore effect sirf
+  `JOINED_KEY === "1"` pe joined=true karta tha, lekin `createRoom()`
+  wahi key REMOVE karta hai. To creator har baar setup card pe
+  land karta tha — naam/room saved hote hue bhi "phir se
+  registration" lagta tha. **Fix:** saved name + saved room dono
+  hon to joined=true restore hota hai. Explicit Leave ab bhi kaam
+  karta hai kyunki `leaveRoom()` ROOM_KEY khud delete karta hai.
+- **Environmental sach (code se bahar):** localStorage per-ORIGIN
+  hota hai. Har naya temp testing link (alag workers.dev subdomain)
+  aur har APK version jo doosra link wrap kare = bilkul khaali
+  storage = "sab reset". User ke test isi wajah se reset dikhe.
+  Permanent ek hi link (uska apna Cloudflare deploy) pe ye problem
+  khatam ho jayegi — koi code isko cross-origin theek nahi kar sakta.
+
+### C) Bug 2 / Update A — Watch Party picker: Drive tab hide, Add to Queue ab gallery kholta hai, device upload (routes/hub.watch.tsx, routes/hub.watch_.$code.tsx, lib/toast.tsx)
+- **Diagnosis:** server side files API (upload → folder list → file
+  list) local wrangler pe test karke verify ki — bilkul sahi chalti
+  hai. Private Gallery tab ka list code bhi sahi tha. User asal mein
+  Drive tab pe atka tha (screenshot 135521_0): wahan design se hi
+  koi list nahi, sirf link-paste box tha; aur "Add to Queue" bina
+  selection ke sirf message deta tha — toast har tap pe stack ho
+  raha tha (3 ek jaise toast chipke hue).
+- **Toast dedupe (lib/toast.tsx):** ek hi message dobara fire ho to
+  ab duplicate pill nahi banta — maujooda toast ka sirf dismiss
+  timer refresh hota hai.
+- **Drive tab UI se HIDE** (hide-don't-delete): lobby SelectVideo
+  aur in-room SearchSheet dono ki tab list se "Drive" hata diya.
+  Drive ka render branch, `useDrive`/`pickDrive`, parseDriveId —
+  saara code maujood hai, sirf tab nahi dikhta.
+- **Add to Queue (bina selection):** ab sirf message nahi — dabate
+  hi Private Gallery tab khul jata hai, list saamne aati hai, hint
+  text naya hai. Video select hote hi button pehle ki tarah
+  glow/active (opacity hat jati hai) aur tap pe queue lagta hai.
+- **Device se video add karo (naya button, gallery tab mein):**
+  phone ki gallery se video chuno → wahi Private Gallery bucket/path
+  scheme (`{room}/{uid}/{ts}-name`, Gallery tab wala hi rasta) mein
+  upload → list refresh → video AUTO-SELECT → Add to Queue turant
+  active. Room join na ho to saaf toast aata hai. Khaali gallery pe
+  pehle wala saaf empty-state message maujood hai.
+
+### D) Feature D — Alafi floating button: double-tap × se hide, Chats se wapas (components/Alafi.tsx, routes/hub.index.tsx)
+- Orb pe DOUBLE TAP (long-press nahi) → chhota laal × upar-daahine
+  aata hai (4 sec mein khud gayab); × pe tap → orb hide. Single tap
+  ka voice-session kaam pehle jaisa — double-tap pehchanne ke liye
+  single tap ~300ms deferred hai (standard double-tap window).
+- Choice `nealth_alafi_orb_hidden` localStorage mein persist hoti
+  hai; window event se Chats list sync rehti hai.
+- Wapas laana: Chats mein pinned "Alafi · AI" row ke neeche ek
+  restore row ("Alafi ka floating button hidden hai — [Wapas lao]")
+  SIRF tab dikhta hai jab orb hidden ho. Ek tap pe orb wapas.
+- Hide = sirf frontend; Alafi ka feature/code delete nahi hua.
+
+### E) Feature E — Panic button ka color: double-tap picker (components/PanicButton.tsx)
+- Panic button pe DOUBLE TAP → color picker khulta hai: Emergency
+  Red (default), Purple, Pink, Blue, Green, Amber. Choice
+  `nealth_panic_color` mein persist; button ka gradient + glow
+  chune rang se banta hai, theme ring (var(--gold)) pehle jaisi.
+- **Panic ka asal kaam untouched:** single tap = revoke + gate pe
+  wapas, bilkul pehle jaisa. Double-tap pehchanne ke liye single
+  tap 280ms ke chhote window se deferred hai — user ki hidayat ke
+  hisaab se delay minimal rakha hai, iske bina ek hi button pe
+  double-tap mumkin hi nahi (pehla tap hi bahar bhej deta).
+- Panic button ko hide/remove karne ka koi option NAHI diya —
+  standing rule ke hisaab se wo hamesha rahega.
+
+### F) Feature F — Watch Party ambient glass background, bina black bars (routes/hub.watch_.$code.tsx)
+- Pehle ambient sirf chat pane ke peeche tha aur sirf thumbnail se
+  banta tha. Ab POORI screen pe fixed ambient layer hai (header,
+  controls, tabs, chat — sab ke peeche), saare content blocks
+  `relative z-10` pe uthaye gaye.
+- **Gallery (file) video:** asal playing video ki ek muted
+  background copy chalti hai — wahi action dhundla hoke phailta
+  hai. **YouTube/Drive:** iframe frames cross-origin se nahi mil
+  sakte, isliye usi video ke thumbnail ka blurred version (spec ne
+  yahi allowed kiya tha). Dono `object-cover` — **kaali patti /
+  letterbox bilkul nahi**, background hamesha poori screen bharta
+  hai. Upar sampled average colour ka radial tint (purana ambient
+  colour system) bhi joda hai. Chat pane wala purana local ambient
+  layer bhi maujood hai (messages ke peeche extra glass).
+
+### G) Feature G — Host transfer (routes/hub.watch_.$code.tsx, lib/watch.ts)
+- Members tab mein host ko har doosre member pe "👑 Host banao"
+  button dikhta hai. Ek tap: `host-transfer` broadcast → naya host
+  claim karta hai (`setIsHost(true)` + `markHost(code)`), purana
+  host `clearHostLocal(code)` (naya helper) se apna local claim
+  chhod ke aam member ban jata hai. Presence ka host-flag realtime
+  mein sabko naya host dikha deta hai (Crown + Host badge shift).
+  Naya host turant play/change/control kar sakta hai — heartbeat
+  aur state broadcast usi ke paas chale jate hain kyunki wo
+  `isHost` se hi chalte hain.
+
+### H) Feature H — Watch Party chat: Pin Message + Delete (routes/hub.watch_.$code.tsx)
+- Kisi message ko LONG-PRESS (550ms) ya right-click → menu:
+  **Pin Message** / Unpin, **Delete Message**. Pinned message chat
+  ke upar bar mein chipka rehta hai (naam + text + × unpin), sabko
+  `chat-pin`/`chat-unpin` broadcast se dikhta hai.
+- Delete = main chat wala hi TOMBSTONE pattern, alag system nahi:
+  `chat-del` broadcast pe sabke yahan message "🚫 Ye message delete
+  ho gaya" ban jata hai, row gayab nahi hoti. Apna message koi bhi
+  delete kar sakta hai; doosre ka sirf HOST. Pinned message delete
+  ho to pin bar khud saaf ho jata hai.
+
+### I) Feature I — Pin Songs/Videos auto-play queue (routes/hub.watch_.$code.tsx, lib/watch.ts)
+- **Host toggle:** Host Controls (gear) sheet mein "Pin
+  Songs/Videos: Chalu karo / Band karo" — `settings.pinMediaAllowed`
+  (RoomSettings mein naya optional field, DEFAULT_SETTINGS mein
+  false). Settings state-broadcast se poore room mein sync hote
+  hain. OFF ho to naye pins ka option menu mein dikhta hi nahi.
+- **Pin karna:** member chat mein gaane/video ka NAAM likhe → us
+  message ko long-press → **"Pin Song/Video 🎵"** (ye Feature H ke
+  "Pin Message" se ALAG hai — naam/UI dono saaf alag rakhe hain) →
+  item FIFO pin-queue mein lag jata hai (`pin-add` broadcast).
+- **Queue UI:** chat ke upar Pin Queue bar — number ke saath har
+  item, kisne pin kiya, pehle item pe "▶ Chal raha hai / Agla
+  number". Host har item × se hata sakta hai, "Clear sab" bhi hai
+  (`pin-remove`/`pin-clear` broadcast).
+- **Auto-play engine (sirf host ka client chalata hai):** queue ka
+  pehla item YouTube search (maujooda `searchYouTube` server fn) se
+  best match banke `startPickedVideo` se play hota hai. Video
+  KHATAM (teeno players ka ended code 0 — YouTube state / gallery
+  file ended / drive ended) → item queue se hat ta hai
+  (`pin-remove`) aur agla number automatic play. Search mein kuch
+  na mile to item hata ke agla try hota hai. Engine host ke manual
+  pick ko hijack nahi karta — sirf pin khatam hone par ya jab koi
+  video hi na chal raha ho tabhi aage badhta hai.
+
+### Verify / Regression
+- `npx tsc --noEmit` clean; `npm run build` passed (Nitro, worker
+  `takumiren82-coder-friend-finder`).
+- Local wrangler dev pe files API (upload → list folders → list
+  files) curl se verify — gallery chain server side sahi hai.
+- Purane flows ko haath nahi lagaya: dono gate passwords, gate ke
+  baad ka splash, chat (hub.index ke sirf restore effect mein ek
+  condition judi), feed/reels/profile untouched; Panic ka single-tap
+  kaam, Alafi ka single-tap voice, Watch Party ka sync/voice/host
+  heartbeat sab pehle ke hi code paths pe hain.
+- Kuch delete nahi hua: Drive tab dono pickers mein sirf hide hai
+  (code maujood), baaki sab additions hain.

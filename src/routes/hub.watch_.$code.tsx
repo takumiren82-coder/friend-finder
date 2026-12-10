@@ -14,8 +14,10 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  ListMusic,
   MonitorPlay,
   Pause,
+  Pin,
   Play,
   RotateCcw,
   RotateCw,
@@ -24,12 +26,14 @@ import {
   Settings,
   Share2,
   Smile,
+  Trash2,
   UserPlus,
   Users,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
+import { showToast } from "@/lib/toast";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/lib/supabase";
 import { YouTubePlayer, type YtHandle } from "@/components/watch/YouTubePlayer";
@@ -46,12 +50,14 @@ import {
   type GItem,
 } from "@/lib/gallery";
 import {
+  clearHostLocal,
   DEFAULT_SETTINGS,
   driveStreamUrl,
   driveThumbUrl,
   fmtTime,
   getRecent,
   isHostLocal,
+  markHost,
   parseDriveId,
   saveRecent,
   videoKind,
@@ -89,6 +95,17 @@ interface Member {
   host: boolean;
   mic: boolean;
   hand: boolean;
+}
+
+/** Feature I (Pass 12): one entry in the Pin Song/Video auto-play queue.
+ * `text` is the song/video NAME a member pinned from chat; the host's
+ * client YouTube-searches it when its turn comes. FIFO — array order IS
+ * the play order, synced to everyone over broadcast events. */
+interface PinQueueItem {
+  id: string;
+  text: string;
+  by: string;
+  byId: string;
 }
 
 const DRIFT = 1.1; // seconds of tolerance before we hard-seek
@@ -137,6 +154,23 @@ function WatchRoom() {
   const [typingFrom, setTypingFrom] = useState<string>("");
   const [videoMuted, setVideoMuted] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Pass 12 — Feature H: pinned chat message, tombstoned deletes and the
+  // long-press message menu.
+  const [pinnedMsg, setPinnedMsg] = useState<WatchChatMsg | null>(null);
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
+  const [msgMenu, setMsgMenu] = useState<WatchChatMsg | null>(null);
+  const lpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Pass 12 — Feature I: Pin Song/Video auto-play queue (host-driven).
+  const [pinQueue, setPinQueue] = useState<PinQueueItem[]>([]);
+  const [nowPinId, setNowPinId] = useState<string | null>(null);
+  const [pinTick, setPinTick] = useState(0);
+  const nowPinIdRef = useRef<string | null>(null);
+  nowPinIdRef.current = nowPinId;
+  const pinQueueRef = useRef(pinQueue);
+  pinQueueRef.current = pinQueue;
+  const pinBusyRef = useRef(false);
+  const pinArmedRef = useRef(false);
+  const searchYt = useServerFn(searchYouTube);
 
   const player = useRef<YtHandle>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -321,6 +355,44 @@ function WatchRoom() {
       .on("broadcast", { event: "chat" }, ({ payload }) => {
         const m = payload as unknown as WatchChatMsg;
         setChat((c) => (c.some((x) => x.id === m.id) ? c : [...c, m].slice(-200)));
+      })
+      // Pass 12 — Feature H: message pin / unpin / delete-for-everyone.
+      // Delete is a TOMBSTONE (same pattern as the main chat): the row
+      // stays, its text is replaced — nothing is silently vanished.
+      .on("broadcast", { event: "chat-pin" }, ({ payload }) => {
+        setPinnedMsg(payload as unknown as WatchChatMsg);
+      })
+      .on("broadcast", { event: "chat-unpin" }, () => {
+        setPinnedMsg(null);
+      })
+      .on("broadcast", { event: "chat-del" }, ({ payload }) => {
+        const p = payload as { id: string };
+        setDeletedIds((prev) => new Set(prev).add(p.id));
+        setPinnedMsg((cur) => (cur && cur.id === p.id ? null : cur));
+      })
+      // Pass 12 — Feature I: pin-queue sync (add / remove / clear).
+      .on("broadcast", { event: "pin-add" }, ({ payload }) => {
+        const item = payload as unknown as PinQueueItem;
+        setPinQueue((q) => (q.some((i) => i.id === item.id) ? q : [...q, item]));
+      })
+      .on("broadcast", { event: "pin-remove" }, ({ payload }) => {
+        const p = payload as { id: string };
+        setPinQueue((q) => q.filter((i) => i.id !== p.id));
+        setNowPinId((cur) => (cur === p.id ? null : cur));
+      })
+      .on("broadcast", { event: "pin-clear" }, () => {
+        setPinQueue([]);
+        setNowPinId(null);
+      })
+      // Pass 12 — Feature G: host transfer. Only the named member claims
+      // host; everyone else sees it through the presence host-flag.
+      .on("broadcast", { event: "host-transfer" }, ({ payload }) => {
+        const p = payload as { to: string; name: string };
+        if (p.to === myId) {
+          setIsHost(true);
+          markHost(code);
+          showToast("Tum ab is room ke host ho 👑");
+        }
       })
       .on("broadcast", { event: "react" }, ({ payload }) => {
         const p = payload as { emoji: string };
@@ -638,6 +710,57 @@ function WatchRoom() {
     setInput("");
   };
 
+  // ---- Pass 12: Feature H (message pin/delete) + Feature I (pin queue)
+  const pinMessage = (m: WatchChatMsg) => {
+    setPinnedMsg(m);
+    send("chat-pin", m as unknown as Record<string, unknown>);
+    setMsgMenu(null);
+    showToast("Message pin ho gaya 📌");
+  };
+  const unpinMessage = () => {
+    setPinnedMsg(null);
+    send("chat-unpin", {});
+    setMsgMenu(null);
+  };
+  const deleteMessage = (m: WatchChatMsg) => {
+    setDeletedIds((prev) => new Set(prev).add(m.id));
+    setPinnedMsg((cur) => (cur && cur.id === m.id ? null : cur));
+    send("chat-del", { id: m.id });
+    setMsgMenu(null);
+    showToast("Message delete ho gaya");
+  };
+  /** Feature I: chat message ke text ko gaane/video ki request banke
+   * pin-queue mein daalo. Queue sabko dikhti hai, number ke hisaab se
+   * host ka player ise auto-play karega. */
+  const pinSongFromMsg = (m: WatchChatMsg) => {
+    const item: PinQueueItem = { id: `pin-${m.id}`, text: m.text, by: m.name, byId: m.from };
+    setPinQueue((q) => (q.some((i) => i.id === item.id) ? q : [...q, item]));
+    send("pin-add", item as unknown as Record<string, unknown>);
+    setMsgMenu(null);
+    showToast("Pin Queue mein add ho gaya 🎵");
+  };
+  const hostRemovePin = (id: string) => {
+    setPinQueue((q) => q.filter((i) => i.id !== id));
+    if (nowPinIdRef.current === id) setNowPinId(null);
+    send("pin-remove", { id });
+  };
+  const hostClearPins = () => {
+    setPinQueue([]);
+    setNowPinId(null);
+    send("pin-clear", {});
+    showToast("Pin Queue clear ho gayi");
+  };
+
+  // ---- Pass 12: Feature G — hosting kisi aur member ko do. Ek tap:
+  // naya host broadcast se claim karta hai, main apna local claim
+  // chhod deta hoon; presence ka host-flag sabko realtime bata deta hai.
+  const transferHost = (m: Member) => {
+    send("host-transfer", { to: m.id, name: m.name });
+    clearHostLocal(code);
+    setIsHost(false);
+    showToast(`${m.name} ab host hai 👑`);
+  };
+
   const react = (emoji: string) => {
     setReactions((r) => [...r, { id: Date.now() + Math.random(), emoji }]);
     send("react", { emoji });
@@ -720,6 +843,10 @@ function WatchRoom() {
       emitState({ video: next, playing: true, time: 0, at: Date.now() });
     }
   };
+  // The pin-queue engine (below) fires from effects, so it reaches the
+  // picker through a ref — same pattern as handleControlRef.
+  const startPickedRef = useRef(startPickedVideo);
+  startPickedRef.current = startPickedVideo;
 
   const pickVideo = (v: YtVideo) => {
     startPickedVideo({
@@ -741,6 +868,70 @@ function WatchRoom() {
     broadcastState({ video, playing: true, time: 0, at: Date.now() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [video?.id, isHost, needsTap]);
+
+  // ---- Pass 12, Feature I: pin-queue auto-play engine (host-only) ----
+  // Koi bhi video KHATAM ho (YouTube state 0 / file player ended — teeno
+  // players ek hi code bhejte hain) to: agar khatam hua video pin-queue
+  // ka tha, use queue se hatao aur agla number arm karo; agar queue
+  // khaali nahi hai aur koi manual video khatam hua hai, tab bhi queue
+  // aage badhao. Engine manual picks ko hijack NAHI karta — wo sirf
+  // (a) pin khatam hone par, ya (b) jab koi video hi nahi chal raha ho,
+  // tabhi head ko search karke play karta hai.
+  const handleMediaEnded = useCallback(() => {
+    if (!isHostRef.current) return;
+    const cur = nowPinIdRef.current;
+    if (cur) {
+      setPinQueue((q) => q.filter((i) => i.id !== cur));
+      send("pin-remove", { id: cur });
+      setNowPinId(null);
+      pinArmedRef.current = true;
+    } else if (pinQueueRef.current.length > 0) {
+      pinArmedRef.current = true;
+    } else {
+      return;
+    }
+    setPinTick((t) => t + 1);
+  }, [send]);
+  const handleMediaEndedRef = useRef(handleMediaEnded);
+  handleMediaEndedRef.current = handleMediaEnded;
+
+  useEffect(() => {
+    if (!isHost || needsTap || nowPinId || pinBusyRef.current) return;
+    const head = pinQueue[0];
+    if (!head) return;
+    // Manual video chal raha hai aur pin khatam hone ka signal nahi
+    // aaya — engine beech mein nahi ghusega.
+    if (!pinArmedRef.current && videoRef.current) return;
+    pinBusyRef.current = true;
+    void searchYt({ data: { q: head.text } })
+      .then((res) => {
+        pinBusyRef.current = false;
+        const v = res.videos?.[0];
+        if (v) {
+          pinArmedRef.current = false;
+          setNowPinId(head.id);
+          startPickedRef.current({
+            id: v.id,
+            title: v.title,
+            channel: v.channel,
+            duration: v.duration,
+            views: v.views,
+            thumb: v.thumb,
+            kind: "youtube",
+          });
+        } else {
+          // Is naam ka koi video nahi mila — item hata ke agla try karo.
+          pinArmedRef.current = true;
+          setPinQueue((q) => q.filter((i) => i.id !== head.id));
+          send("pin-remove", { id: head.id });
+          setPinTick((t) => t + 1);
+        }
+      })
+      .catch(() => {
+        pinBusyRef.current = false;
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, needsTap, nowPinId, pinQueue, pinTick, searchYt, send]);
 
   useEffect(
     () => () => {
@@ -768,6 +959,9 @@ function WatchRoom() {
   };
 
   const onPlayerState = (state: number) => {
+    // Feature I: state 0 = ended (teeno players ka ek hi code) — pin
+    // queue ko aage badhao.
+    if (state === 0) handleMediaEndedRef.current();
     if (state === 1) {
       if (wantUnmute.current) {
         wantUnmute.current = false;
@@ -804,9 +998,46 @@ function WatchRoom() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#050304] text-neutral-100">
+      {/* Feature F (Pass 12): POORI screen ka ambient glass background —
+          jo video chal rahi hai wahi halki blur hoke har jagah (chat ke
+          peeche bhi) phaili rehti hai. SAKHT RULE: object-cover hi
+          chalega — kaali patti / letterbox bilkul nahi.
+          • Gallery (file) video: asal <video> ki ek muted background
+            copy chalti hai — wahi action, dhundla.
+          • YouTube / Drive: iframe ke frames cross-origin se nahi mil
+            sakte, isliye usi video ke thumbnail ka blurred version. */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        {video && videoKind(video) === "gallery" && video.url ? (
+          <video
+            key={video.id}
+            src={video.url}
+            muted
+            playsInline
+            autoPlay
+            loop
+            className="h-full w-full scale-110 object-cover opacity-45 blur-2xl saturate-150"
+          />
+        ) : video?.thumb ? (
+          <img
+            key={video.id}
+            src={video.thumb}
+            alt=""
+            className="h-full w-full scale-[1.7] object-cover opacity-40 blur-3xl saturate-150"
+          />
+        ) : null}
+        <div className="absolute inset-0 bg-[#050304]/55" />
+        {ambient && (
+          <div
+            className="absolute inset-0 transition-[background] duration-700"
+            style={{
+              background: `radial-gradient(110% 80% at 50% 0%, ${ambient.replace("rgb", "rgba").replace(")", ", 0.28)")} 0%, transparent 65%)`,
+            }}
+          />
+        )}
+      </div>
       {/* header */}
       {!theater && (
-        <header className="flex items-center gap-3 px-4 pb-2 pt-4">
+        <header className="relative z-10 flex items-center gap-3 px-4 pb-2 pt-4">
           <button onClick={leave} className="text-neutral-300">
             <ArrowLeft className="h-5 w-5" />
           </button>
@@ -833,7 +1064,7 @@ function WatchRoom() {
       {/* player */}
       <div
         ref={shellRef}
-        className={`relative bg-black ${theater ? "flex h-full w-full flex-1 items-center justify-center" : ""}`}
+        className={`relative z-10 bg-black ${theater ? "flex h-full w-full flex-1 items-center justify-center" : ""}`}
       >
         <div className={`relative w-full ${theater ? "h-full" : "aspect-video"}`}>
           {video ? (
@@ -1053,7 +1284,7 @@ function WatchRoom() {
       {!theater && (
         <>
           {/* control row */}
-          <div className="mx-4 mt-3 grid grid-cols-6 gap-2 rounded-2xl border border-primary/20 bg-[#0d0708]/80 p-2.5">
+          <div className="relative z-10 mx-4 mt-3 grid grid-cols-6 gap-2 rounded-2xl border border-primary/20 bg-[#0d0708]/80 p-2.5">
             <CtrlBtn
               active={voice.micOn}
               disabled={!settings.voiceChat}
@@ -1080,7 +1311,7 @@ function WatchRoom() {
           )}
 
           {/* tabs */}
-          <div className="mt-3 flex border-b border-white/6 px-2">
+          <div className="relative z-10 mt-3 flex border-b border-white/6 px-2">
             {(["chat", "members", "info"] as const).map((t) => (
               <button
                 key={t}
@@ -1102,7 +1333,7 @@ function WatchRoom() {
           </div>
 
           {tab === "chat" && (
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden">
               {/* Ambient glass backdrop, Reo-style: the currently playing
                   video's artwork, heavily blurred + darkened, tinted by its
                   sampled average colour. Swaps whenever the video changes. */}
@@ -1126,6 +1357,71 @@ function WatchRoom() {
                 )}
               </div>
 
+              {/* Feature I (Pass 12): Pin Queue — pinned songs/videos ki
+                  FIFO line. Sabko dikhti hai; pehla number auto-play
+                  hota hai, khatam hote hi agla. Host ke paas har item
+                  hatane aur poori queue clear karne ka control hai. */}
+              {(settings.pinMediaAllowed || pinQueue.length > 0) && (
+                <div className="relative z-10 border-b border-white/10 bg-black/35 px-4 py-2.5 backdrop-blur-md">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wide text-primary">
+                      <ListMusic className="h-4 w-4" /> Pin Queue
+                      {pinQueue.length > 0 && (
+                        <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px]">
+                          {pinQueue.length}
+                        </span>
+                      )}
+                    </p>
+                    {isHost && pinQueue.length > 0 && (
+                      <button
+                        onClick={hostClearPins}
+                        className="press text-[11px] font-semibold text-red-300"
+                      >
+                        Clear sab
+                      </button>
+                    )}
+                  </div>
+                  {pinQueue.length === 0 ? (
+                    <p className="mt-1 text-[11.5px] leading-snug text-neutral-400">
+                      Chat mein gaane/video ka naam likho, phir us message ko long-press karke
+                      “Pin Song/Video” dabao — line se apne aap play hoga. 🎵
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 space-y-1">
+                      {pinQueue.map((item, i) => (
+                        <div key={item.id} className="flex items-center gap-2 text-[12.5px]">
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                              i === 0 ? "bg-primary text-white" : "bg-white/10 text-neutral-300"
+                            }`}
+                          >
+                            {i + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-neutral-100">
+                            {item.text}
+                            <span className="text-neutral-500"> · {item.by}</span>
+                          </span>
+                          {i === 0 && (
+                            <span className="shrink-0 text-[10.5px] font-semibold text-primary">
+                              {nowPinId === item.id ? "▶ Chal raha hai" : "Agla number"}
+                            </span>
+                          )}
+                          {isHost && (
+                            <button
+                              onClick={() => hostRemovePin(item.id)}
+                              aria-label="Queue se hatao"
+                              className="press shrink-0 text-neutral-500"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div
                 ref={chatScrollRef}
                 onScroll={onChatScroll}
@@ -1142,6 +1438,22 @@ function WatchRoom() {
                       {initials(m.name)}
                     </span>
                     <div
+                      // Feature H: long-press (ya right-click) → message
+                      // menu (Pin Message / Pin Song-Video / Delete).
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setMsgMenu(m);
+                      }}
+                      onPointerDown={() => {
+                        if (lpTimer.current) clearTimeout(lpTimer.current);
+                        lpTimer.current = setTimeout(() => setMsgMenu(m), 550);
+                      }}
+                      onPointerUp={() => {
+                        if (lpTimer.current) clearTimeout(lpTimer.current);
+                      }}
+                      onPointerLeave={() => {
+                        if (lpTimer.current) clearTimeout(lpTimer.current);
+                      }}
                       className={`min-w-0 flex-1 rounded-xl border px-3 py-2 shadow-[0_4px_24px_-10px_rgba(0,0,0,0.7)] backdrop-blur-md ${
                         m.from === myId
                           ? "border-primary/25 bg-primary/[0.12]"
@@ -1159,7 +1471,13 @@ function WatchRoom() {
                           })}
                         </span>
                       </div>
-                      <p className="break-words text-[13.5px] leading-snug">{m.text}</p>
+                      {deletedIds.has(m.id) ? (
+                        <p className="text-[13px] italic leading-snug text-neutral-400">
+                          🚫 Ye message delete ho gaya
+                        </p>
+                      ) : (
+                        <p className="break-words text-[13.5px] leading-snug">{m.text}</p>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1175,6 +1493,27 @@ function WatchRoom() {
                 >
                   New messages <ChevronDown className="h-3.5 w-3.5" />
                 </button>
+              )}
+
+              {/* Feature H (Pass 12): pinned message bar — chat ke upar
+                  chipka rehta hai, sabko dikhta hai. × se unpin. */}
+              {pinnedMsg && !deletedIds.has(pinnedMsg.id) && (
+                <div className="relative z-10 mx-3 mb-2 flex items-center gap-2.5 rounded-xl border border-primary/35 bg-[#0d0708]/85 px-3 py-2 backdrop-blur-md">
+                  <Pin className="h-4 w-4 shrink-0 text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-primary">
+                      Pinned · {pinnedMsg.from === myId ? "You" : pinnedMsg.name}
+                    </p>
+                    <p className="truncate text-[12.5px] text-neutral-200">{pinnedMsg.text}</p>
+                  </div>
+                  <button
+                    onClick={unpinMessage}
+                    aria-label="Unpin message"
+                    className="press shrink-0 text-neutral-400"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
               )}
 
               {settings.textChat && (
@@ -1207,7 +1546,7 @@ function WatchRoom() {
           )}
 
           {tab === "members" && (
-            <div className="flex-1 space-y-2 px-4 py-3">
+            <div className="relative z-10 flex-1 space-y-2 px-4 py-3">
               <div className="flex items-center gap-2 rounded-xl border border-white/8 bg-[#0d0708] px-3 py-2">
                 <Search className="h-4 w-4 text-neutral-500" />
                 <input
@@ -1252,6 +1591,16 @@ function WatchRoom() {
                   ) : (
                     <MicOff className="h-4 w-4 text-neutral-600" />
                   )}
+                  {/* Feature G (Pass 12): host ek tap mein hosting is
+                      member ko de sakta hai. */}
+                  {isHost && m.id !== myId && !m.host && (
+                    <button
+                      onClick={() => transferHost(m)}
+                      className="press flex shrink-0 items-center gap-1 rounded-full border border-amber-300/40 bg-amber-300/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300"
+                    >
+                      <Crown className="h-3 w-3" /> Host banao
+                    </button>
+                  )}
                 </div>
               ))}
               <button
@@ -1270,7 +1619,7 @@ function WatchRoom() {
           )}
 
           {tab === "info" && (
-            <div className="flex-1 space-y-3 px-4 py-3">
+            <div className="relative z-10 flex-1 space-y-3 px-4 py-3">
               <div className="rounded-2xl border border-white/6 bg-[#0d0708]/80 p-4">
                 <p className="text-[14.5px] font-semibold">About Room</p>
                 <p className="mt-1 text-[12.5px] text-neutral-500">
@@ -1404,6 +1753,26 @@ function WatchRoom() {
               },
               hostOnly: true,
             },
+            {
+              // Feature I (Pass 12): host hi decide karta hai ki members
+              // chat se songs/videos pin karke auto-play queue bana
+              // sakte hain ya nahi. Default band rehta hai.
+              label: settings.pinMediaAllowed
+                ? "Pin Songs/Videos: Band karo"
+                : "Pin Songs/Videos: Chalu karo",
+              Icon: Pin,
+              run: () => {
+                const next = { ...settings, pinMediaAllowed: !settings.pinMediaAllowed };
+                setSettings(next);
+                broadcastState({ settings: next });
+                showToast(
+                  next.pinMediaAllowed
+                    ? "Pin Songs/Videos chalu — members chat message long-press karke pin kar sakte hain 🎵"
+                    : "Pin Songs/Videos band — naye pins nahi lagenge",
+                );
+              },
+              hostOnly: true,
+            },
             { label: "Invite Members", Icon: UserPlus, run: () => setInvite(true), hostOnly: false },
           ]
             .filter((i) => !i.hostOnly || isHost)
@@ -1424,6 +1793,65 @@ function WatchRoom() {
             <p className="px-4 py-4 text-[12.5px] text-neutral-500">
               The host controls playback for everyone in this room.
             </p>
+          )}
+        </Sheet>
+      )}
+
+      {/* Pass 12 — Feature H/I: message long-press menu. "Pin Message"
+          (chat ke upar chipakta hai) aur "Pin Song/Video" (auto-play
+          queue) do ALAG cheezein hain — naam saaf rakhe hain taaki
+          confusion na ho. */}
+      {msgMenu && (
+        <Sheet title="Message" onClose={() => setMsgMenu(null)}>
+          {deletedIds.has(msgMenu.id) ? (
+            <p className="px-4 py-4 text-[13px] text-neutral-400">
+              Ye message delete ho chuka hai.
+            </p>
+          ) : (
+            <>
+              {pinnedMsg?.id === msgMenu.id ? (
+                <button
+                  onClick={unpinMessage}
+                  className="flex w-full items-center gap-3 border-b border-white/5 px-4 py-3.5 text-left"
+                >
+                  <Pin className="h-4.5 w-4.5 text-primary" />
+                  <span className="flex-1 text-[14.5px]">Unpin Message</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => pinMessage(msgMenu)}
+                  className="flex w-full items-center gap-3 border-b border-white/5 px-4 py-3.5 text-left"
+                >
+                  <Pin className="h-4.5 w-4.5 text-primary" />
+                  <span className="flex-1 text-[14.5px]">Pin Message</span>
+                </button>
+              )}
+              {settings.pinMediaAllowed &&
+                (pinQueue.some((i) => i.id === `pin-${msgMenu.id}`) ? (
+                  <p className="flex items-center gap-3 border-b border-white/5 px-4 py-3.5 text-[14.5px] text-neutral-400">
+                    <ListMusic className="h-4.5 w-4.5 text-primary" /> Pin Queue mein hai ✓
+                  </p>
+                ) : (
+                  <button
+                    onClick={() => pinSongFromMsg(msgMenu)}
+                    className="flex w-full items-center gap-3 border-b border-white/5 px-4 py-3.5 text-left"
+                  >
+                    <ListMusic className="h-4.5 w-4.5 text-primary" />
+                    <span className="flex-1 text-[14.5px]">Pin Song/Video 🎵</span>
+                  </button>
+                ))}
+              {(msgMenu.from === myId || isHost) && (
+                <button
+                  onClick={() => deleteMessage(msgMenu)}
+                  className="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+                >
+                  <Trash2 className="h-4.5 w-4.5 text-red-400" />
+                  <span className="flex-1 text-[14.5px] text-red-300">
+                    Delete Message{msgMenu.from !== myId ? " (Host)" : ""}
+                  </span>
+                </button>
+              )}
+            </>
           )}
         </Sheet>
       )}
@@ -1622,14 +2050,16 @@ function SearchSheet({
 
   return (
     <Sheet title="Pick a video" onClose={onClose}>
-      {/* source tabs: YouTube search vs the room's Private Gallery vs Drive */}
+      {/* source tabs: YouTube search vs the room's Private Gallery.
+          Pass 12 (Update A): Drive link-paste tab UI se hidden hai
+          (hide-don't-delete — drive branch neeche code mein maujood hai,
+          sirf tab hata hai), lobby picker ke saath consistency ke liye. */}
       <div className="px-4 pt-3">
         <div className="flex rounded-full border border-white/10 bg-[#0d0708] p-1">
           {(
             [
               { id: "youtube", label: "YouTube" },
               { id: "gallery", label: "Private Gallery" },
-              { id: "drive", label: "Drive" },
             ] as const
           ).map((t) => (
             <button

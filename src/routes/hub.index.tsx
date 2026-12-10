@@ -16,7 +16,13 @@ import { BottomNav } from "@/components/BottomNav";
 import { AttachSheet, type ViewChoice } from "@/components/AttachSheet";
 import { EmojiPicker } from "@/components/EmojiPicker";
 import { CameraCapture } from "@/components/CameraCapture";
-import { AlafiFace } from "@/components/Alafi";
+import {
+  AlafiFace,
+  isAlafiOrbHidden,
+  onAlafiOrbHiddenChange,
+  setAlafiOrbHidden,
+} from "@/components/Alafi";
+import { showToast } from "@/lib/toast";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { CallOverlay } from "@/components/CallOverlay";
 import { MediaBubble } from "@/components/MediaBubble";
@@ -161,6 +167,10 @@ function PrivateHub() {
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [joined, setJoined] = useState(false);
+  // Feature D (Pass 12): Alafi floating-button hidden state — the restore
+  // button under her pinned row shows only while the orb is hidden.
+  const [alafiOrbHidden, setAlafiOrbHiddenState] = useState<boolean>(() => isAlafiOrbHidden());
+  useEffect(() => onAlafiOrbHiddenChange(setAlafiOrbHiddenState), []);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -268,7 +278,14 @@ function PrivateHub() {
     const savedRoom = localStorage.getItem(ROOM_KEY);
     if (savedRoom) {
       setRoom(savedRoom);
-      if (localStorage.getItem(JOINED_KEY) === "1") setJoined(true);
+      // Pass 12 (2026-12-10, Bug 3): a returning user with BOTH a saved
+      // name and a saved room goes straight back into the room. Before,
+      // only JOINED_KEY==="1" restored `joined` — but createRoom() REMOVES
+      // that key, so the room's creator always landed on the setup card
+      // again after Panic / app restart and it looked like registration
+      // had been wiped (name + room were actually still saved). An
+      // explicit Leave still works: leaveRoom() deletes ROOM_KEY itself.
+      if (localStorage.getItem(JOINED_KEY) === "1" || savedName) setJoined(true);
     }
   }, []);
 
@@ -1254,6 +1271,26 @@ function PrivateHub() {
                 </span>
               </span>
             </button>
+            {/* Feature D (Pass 12): restore row — dikhta hai sirf tab jab
+                user ne Alafi ka floating button hide kiya ho. Ek tap pe
+                orb wapas screen pe aa jata hai. */}
+            {alafiOrbHidden && (
+              <div className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5">
+                <span className="text-[12.5px] text-muted-foreground">
+                  Alafi ka floating button hidden hai
+                </span>
+                <button
+                  onClick={() => {
+                    setAlafiOrbHidden(false);
+                    showToast("Alafi ka button wapas aa gaya 🌸");
+                  }}
+                  className="press shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-white"
+                  style={{ backgroundImage: "var(--gradient-primary)" }}
+                >
+                  Wapas lao
+                </button>
+              </div>
+            )}
             {showRow ? (
               <button
                 onClick={openRoom}

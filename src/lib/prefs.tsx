@@ -72,3 +72,14 @@ export function setUnlocked() {
     /* ignore */
   }
 }
+/** Re-arm the PIN lock (Pass 12, 2026-12-10): the unlock flag must die
+ * whenever the hub is left (Panic / Log Out) and whenever access is freshly
+ * granted at the gate — otherwise one unlock silently lasted the whole
+ * browser session and the PIN was never asked again on re-entry. */
+export function clearUnlocked() {
+  try {
+    sessionStorage.removeItem(UNLOCK_KEY);
+  } catch {
+    /* ignore */
+  }
+}

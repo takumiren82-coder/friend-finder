@@ -33,6 +33,11 @@ export interface RoomSettings {
   voiceChat: boolean;
   textChat: boolean;
   hostOnlyPlay: boolean;
+  /** Feature I (Pass 12): host-controlled — jab ON ho tabhi members chat
+   * message ko "Pin Song/Video" karke auto-play queue mein daal sakte
+   * hain. Default OFF. Optional isliye taaki purane saved rooms (jinke
+   * settings mein ye field nahi hai) bina crash ke OFF maane jayein. */
+  pinMediaAllowed?: boolean;
 }
 
 export interface RecentRoom {
@@ -69,6 +74,7 @@ export const DEFAULT_SETTINGS: RoomSettings = {
   voiceChat: true,
   textChat: true,
   hostOnlyPlay: true,
+  pinMediaAllowed: false,
 };
 
 const RECENT_KEY = "ember_watch_recent";
@@ -115,6 +121,12 @@ export function markHost(code: string) {
 export function isHostLocal(code: string): boolean {
   if (typeof window === "undefined") return false;
   return localStorage.getItem(HOST_KEY(code)) === "1";
+}
+/** Feature G (Pass 12): host transfer par purana host apna local host
+ * claim chhod deta hai — warna dono devices "main host hoon" maanke
+ * rejoin pe takra sakte the. Naya host markHost() se claim leta hai. */
+export function clearHostLocal(code: string) {
+  if (typeof window !== "undefined") localStorage.removeItem(HOST_KEY(code));
 }
 
 /** Extract a YouTube video id from a full URL, short URL or bare id. */
