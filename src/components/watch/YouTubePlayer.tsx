@@ -39,6 +39,21 @@ let apiPromise: Promise<void> | null = null;
 function loadApi(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
   if (window.YT?.Player) return Promise.resolve();
+  // Warm the connections the player is about to need (API script, embed
+  // document, thumbnails) so video load doesn't pay DNS+TLS serially —
+  // on a phone network that was a visible chunk of "video slow aa rahi hai".
+  for (const href of [
+    "https://www.youtube.com",
+    "https://i.ytimg.com",
+    "https://s.ytimg.com",
+  ]) {
+    if (!document.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
+      const l = document.createElement("link");
+      l.rel = "preconnect";
+      l.href = href;
+      document.head.appendChild(l);
+    }
+  }
   apiPromise ??= new Promise<void>((resolve) => {
     const prev = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = () => {

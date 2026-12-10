@@ -1141,3 +1141,13 @@ screen bada karne wale ek jaise DO button the — ek hatana hai.
   nahi), /, /hub, /hub/watch HTTP 200, broadcast send/poll verified.
   APK v1.4 wahi chalega — URL nahi badla.
 - GitHub push: commit 8669f80 (5 files), read-back verify.
+- Watch sync + join + YouTube load (same round, user follow-ups):
+  poll gap 200 ms sab channels (watch/call broadcast bhi tez);
+  applyState stale-state guard (purana state naye ke baad apply nahi
+  hota — seek flip-flop band); subscribe ab cursor-init ka wait nahi
+  karta (poll + presence track turant, join ~0.9–1.1 s sim vs purana
+  1.6–1.7 s); YouTube preconnect (youtube/ytimg); ambient halka —
+  chat backdrop ki dusri blur-3xl layer hati, full-screen ambient
+  blur-2xl + mqdefault thumb. Watch send→poll delivery sim 0.65–1.45 s,
+  chat insert+receiver cycle ~1.4 s (dono side ke RTT samet).
+- APK v1.5 (versionCode 6, same key, wahi versed-elephant URL).

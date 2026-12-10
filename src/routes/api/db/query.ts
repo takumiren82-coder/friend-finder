@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/db/query")({
     handlers: {
       POST: async ({ request }) => {
         // Legit use is a handful of queries per screen + adaptive change
-        // polling (a message channel re-polls ~300 ms after each cycle,
+        // polling (a message channel re-polls ~200 ms after each cycle,
         // 2 queries per cycle, several channels per phone). 1800/min/IP
         // covers that and still only bites bulk scrapers.
         if (!ipRateLimitOk(request, "db-query", 1800)) {

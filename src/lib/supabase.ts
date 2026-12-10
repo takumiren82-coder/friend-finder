@@ -9,8 +9,8 @@
 //   files    → KV, via /api/files/*              (buckets: gallery, status)
 //   realtime → polling over D1, via /api/rt/*    (broadcast + presence +
 //              postgres_changes on `messages`; adaptive cadence — next poll
-//              ~300 ms after the previous one finishes on message channels,
-//              ~700 ms otherwise, all requests in a cycle in parallel)
+//              ~200 ms after the previous one finishes, all requests in a
+//              cycle in parallel)
 //
 // The exported surface intentionally mimics the supabase-js calls the
 // screens already use (from/select/eq/insert/update/delete/upsert, storage
@@ -429,38 +429,47 @@ class CompatChannel {
       return this;
     }
     this.subscribed = true;
+    // Join fast: poll loop + SUBSCRIBED callback (which triggers presence
+    // track) start IMMEDIATELY. Cursor init for postgres_changes runs in
+    // parallel — it used to block subscribe for a full round trip
+    // (0.4–1.9 s), so entering a room code felt like a long join wait.
+    // pg handlers stay gated on h.ready until their cursor lands, so no
+    // old rows leak in; broadcast/presence work from the first poll.
     void (async () => {
-      // Initialise postgres_changes cursors so only new rows are delivered.
-      for (const h of this.handlers) {
-        if (h.kind !== "postgres_changes") continue;
-        const res = await dbQuery({
-          table: h.table,
-          action: "select",
-          columns: "id",
-          filters: [{ col: h.filterCol, op: "eq", value: h.filterVal }],
-          order: [{ col: "id", ascending: false }],
-          limit: 1,
-        });
-        const rows = (res.data as Row[] | null) ?? [];
-        h.lastId = rows.length ? Number(rows[0].id ?? 0) : 0;
-        h.lastUpd = new Date().toISOString();
-        h.ready = true;
-      }
-      if (!this.subscribed) return;
+      await Promise.all(
+        this.handlers
+          .filter((h): h is PgHandler => h.kind === "postgres_changes")
+          .map(async (h) => {
+            const res = await dbQuery({
+              table: h.table,
+              action: "select",
+              columns: "id",
+              filters: [{ col: h.filterCol, op: "eq", value: h.filterVal }],
+              order: [{ col: "id", ascending: false }],
+              limit: 1,
+            });
+            const rows = (res.data as Row[] | null) ?? [];
+            h.lastId = rows.length ? Number(rows[0].id ?? 0) : 0;
+            h.lastUpd = new Date().toISOString();
+            h.ready = true;
+          }),
+      );
+    })();
+    void (async () => {
       // Self-scheduling loop instead of a fixed interval: the next poll is
       // queued only after the previous one finishes, so slow round trips
       // (each request to the Worker+D1 can take 0.4–1.9 s) never pile up
-      // overlapping polls competing with each other. Message channels poll
-      // again 300 ms after finishing; broadcast/presence-only channels
-      // (watch, calls) every 700 ms. Coming back to the tab polls at once.
+      // overlapping polls competing with each other (overlaps also delivered
+      // watch-party state events out of order). The gap is a short 200 ms
+      // for every channel — message chat AND watch/call broadcast sync both
+      // ride this loop, and start-to-start cadence is round-trip + gap, so
+      // a long gap directly becomes sync lag. Coming back to the tab polls
+      // at once.
       const loop = async () => {
         if (!this.subscribed) return;
         await this.poll();
         if (!this.subscribed) return;
-        const fast = this.handlers.some(
-          (h) => h.kind === "postgres_changes" && h.table === "messages",
-        );
-        this.pollTimer = setTimeout(() => void loop(), fast ? 300 : 700);
+        this.pollTimer = setTimeout(() => void loop(), 200);
       };
       void loop();
       if (typeof document !== "undefined") {

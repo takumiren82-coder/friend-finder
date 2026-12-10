@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/rt/poll")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        // Adaptive polling: a message channel polls again ~300 ms after
+        // Adaptive polling: a channel polls again ~200 ms after
         // the previous cycle finishes, so several open channels from one
         // phone legitimately reach a few polls/sec. 1800/min/IP covers
         // that and still blunts bulk scrapers.

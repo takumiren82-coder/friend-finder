@@ -228,6 +228,14 @@ function WatchRoom() {
   settingsRef.current = settings;
 
   const applyState = useCallback((s: SyncState) => {
+    // Stale-state guard: polls can deliver host states out of order when
+    // round trips vary, and applying an older state after a newer one
+    // yanks the guest backwards (seek/play flip-flop that reads as "sync
+    // bahut slow hai"). `at` is the host's clock, so comparing states from
+    // the same host is consistent even if this phone's clock differs; a
+    // host transfer resets the comparison.
+    const prev = lastStateRef.current;
+    if (prev && s.host === prev.host && s.at < prev.at) return;
     const p = player.current;
     lastStateRef.current = s;
     setSettings(s.settings ?? DEFAULT_SETTINGS);
@@ -1020,9 +1028,11 @@ function WatchRoom() {
         ) : video?.thumb ? (
           <img
             key={video.id}
-            src={video.thumb}
+            src={video.thumb.replace("hqdefault", "mqdefault")}
             alt=""
-            className="h-full w-full scale-[1.7] object-cover opacity-40 blur-3xl saturate-150"
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full scale-125 object-cover opacity-40 blur-2xl saturate-150"
           />
         ) : null}
         <div className="absolute inset-0 bg-[#050304]/55" />
@@ -1338,14 +1348,6 @@ function WatchRoom() {
                   video's artwork, heavily blurred + darkened, tinted by its
                   sampled average colour. Swaps whenever the video changes. */}
               <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-                {video?.thumb && (
-                  <img
-                    key={video.id}
-                    src={video.thumb}
-                    alt=""
-                    className="h-full w-full scale-[1.7] object-cover opacity-40 blur-3xl saturate-150"
-                  />
-                )}
                 <div className="absolute inset-0 bg-[#050304]/55" />
                 {ambient && (
                   <div
