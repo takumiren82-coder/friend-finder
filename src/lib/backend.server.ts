@@ -37,39 +37,41 @@ export interface Backend {
 }
 
 let cached: Backend | null = null;
+let backendPromise: Promise<Backend | null> | null = null;
 
-export async function getBackend(): Promise<Backend | null> {
-  if (cached) return cached;
-  try {
-    const mod = (await import("cloudflare:workers")) as {
-      env?: Record<string, unknown>;
-    };
-    const db = mod.env?.DB as D1Db | undefined;
-    const kv = mod.env?.FILES as KvNs | undefined;
-    if (!db || typeof db.prepare !== "function" || !kv) return null;
-    cached = { db, kv };
-    await ensureSchema(db);
-    return cached;
-  } catch {
-    return null;
-  }
+export function getBackend(): Promise<Backend | null> {
+  if (cached) return Promise.resolve(cached);
+  // Share one in-flight init across concurrent first requests so the schema
+  // setup runs once per isolate, not once per racing request.
+  backendPromise ??= (async () => {
+    try {
+      const mod = (await import("cloudflare:workers")) as {
+        env?: Record<string, unknown>;
+      };
+      const db = mod.env?.DB as D1Db | undefined;
+      const kv = mod.env?.FILES as KvNs | undefined;
+      if (!db || typeof db.prepare !== "function" || !kv) return null;
+      await ensureSchema(db);
+      cached = { db, kv };
+      return cached;
+    } catch {
+      backendPromise = null;
+      return null;
+    }
+  })();
+  return backendPromise;
 }
 
-let schemaReady = false;
 async function ensureSchema(db: D1Db): Promise<void> {
-  if (schemaReady) return;
-  schemaReady = true;
   const stmts = [
     `CREATE TABLE IF NOT EXISTS messages (
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        room_code TEXT, sender TEXT, sender_id TEXT, sender_name TEXT,
        content TEXT,
-       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+       updated_at TEXT
      )`,
     `CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code, id)`,
-    // Realtime delete-for-everyone: message edits (tombstone rewrites) stamp
-    // updated_at; the compat client's postgres_changes poll watches it.
-    `ALTER TABLE messages ADD COLUMN updated_at TEXT`,
     // Generic per-scope key/value state that must survive across devices:
     // block / ignore / archive lists, room settings, etc.
     // scope e.g. "room:ABCD:user:uid1", skey e.g. "blocked", value JSON.
@@ -112,14 +114,28 @@ async function ensureSchema(db: D1Db): Promise<void> {
        PRIMARY KEY (channel, pkey)
      )`,
   ];
-  for (const sql of stmts) {
-    try {
-      await db.prepare(sql).run();
-    } catch (e) {
-      // Only the ALTER TABLE is allowed to fail (column already added).
-      if (!sql.startsWith("ALTER TABLE")) throw e;
-    }
+  // One batch = one D1 round trip. The old version ran these 13 statements
+  // sequentially on every cold isolate, and with each D1 round trip taking
+  // 0.4–1.9 s the first request after an idle spell could hang for many
+  // seconds (76 s observed once) — that first request is often a message
+  // poll, so sync looked frozen.
+  await db.batch(stmts.map((sql) => db.prepare(sql)));
+  // Realtime delete-for-everyone: message edits (tombstone rewrites) stamp
+  // updated_at; the compat client's postgres_changes poll watches it.
+  // Fresh DBs already have the column from CREATE TABLE above; older DBs
+  // get it here. Failure just means it already exists.
+  try {
+    await db.prepare(`ALTER TABLE messages ADD COLUMN updated_at TEXT`).run();
+  } catch {
+    /* column already exists */
   }
+  // The UPDATE poll filters on (room_code, updated_at); index it so the
+  // poll stays a lookup instead of a room scan as history grows.
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_messages_room_upd ON messages(room_code, updated_at)`,
+    )
+    .run();
 }
 
 // ---------------------------------------------------------------------------
@@ -148,6 +164,8 @@ export interface QuerySpec {
   order?: { col: string; ascending: boolean }[];
   limit?: number;
   onConflict?: string;
+  /** insert/upsert: false = caller doesn't need the row back, skip select-back. */
+  returning?: boolean;
 }
 
 const OP_SQL: Record<QueryFilter["op"], string> = {
@@ -361,6 +379,12 @@ export async function runQuery(
           .bind(...keys.map((k) => row[k]))
           .run()) as { meta?: { last_row_id?: number } };
         const rid = res?.meta?.last_row_id;
+        if (spec.returning === false) {
+          // Caller doesn't need the stored row (chat send path) — skipping
+          // the select-back saves a full D1 round trip per message sent.
+          out.push(rid ? { id: rid } : { ...row });
+          continue;
+        }
         let full: Record<string, unknown> | null = null;
         if (table === "status_views") {
           full = await db

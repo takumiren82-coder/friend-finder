@@ -10,9 +10,11 @@ export const Route = createFileRoute("/api/rt/poll")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        // One poll per ~900 ms per subscribed channel is the design;
-        // 900/min/IP leaves room for several channels at once.
-        if (!ipRateLimitOk(request, "rt-poll", 900)) {
+        // Adaptive polling: a message channel polls again ~300 ms after
+        // the previous cycle finishes, so several open channels from one
+        // phone legitimately reach a few polls/sec. 1800/min/IP covers
+        // that and still blunts bulk scrapers.
+        if (!ipRateLimitOk(request, "rt-poll", 1800)) {
           return Response.json({ events: [], presence: {} }, { status: 429 });
         }
         const be = await getBackend();
@@ -21,10 +23,19 @@ export const Route = createFileRoute("/api/rt/poll")({
         const channel = url.searchParams.get("channel") ?? "";
         const after = Number(url.searchParams.get("after") ?? 0) || 0;
         if (!channel) return Response.json({ events: [], presence: {} }, { status: 400 });
-        const { results } = await be.db
-          .prepare(`SELECT id, event, payload, sender FROM rt_events WHERE channel = ? AND id > ? ORDER BY id ASC LIMIT 100`)
-          .bind(channel, after)
-          .all<{ id: number; event: string; payload: string; sender: string }>();
+        const cutoff = Date.now() - 20_000;
+        // Events + presence in parallel — sequential D1 round trips were
+        // doubling this endpoint's latency (0.65–1.94 s observed live).
+        const [{ results }, { results: pres }] = await Promise.all([
+          be.db
+            .prepare(`SELECT id, event, payload, sender FROM rt_events WHERE channel = ? AND id > ? ORDER BY id ASC LIMIT 100`)
+            .bind(channel, after)
+            .all<{ id: number; event: string; payload: string; sender: string }>(),
+          be.db
+            .prepare(`SELECT pkey, state FROM rt_presence WHERE channel = ? AND updated_at > ?`)
+            .bind(channel, cutoff)
+            .all<{ pkey: string; state: string }>(),
+        ]);
         const events = results.map((r) => {
           let payload: unknown = {};
           try {
@@ -34,11 +45,6 @@ export const Route = createFileRoute("/api/rt/poll")({
           }
           return { id: r.id, event: r.event, payload, from: r.sender };
         });
-        const cutoff = Date.now() - 20_000;
-        const { results: pres } = await be.db
-          .prepare(`SELECT pkey, state FROM rt_presence WHERE channel = ? AND updated_at > ?`)
-          .bind(channel, cutoff)
-          .all<{ pkey: string; state: string }>();
         const presence: Record<string, unknown[]> = {};
         for (const p of pres) {
           let state: unknown = {};

@@ -178,6 +178,20 @@ function PrivateChat() {
           setMessages((prev) => {
             const m = payload.new as Message;
             if (prev.some((p) => p.id === m.id)) return prev;
+            // Own optimistic copy has a temp id; swap it for the stored
+            // row instead of showing the message twice until reconcile.
+            const oi = prev.findIndex(
+              (p) =>
+                typeof p.id === "string" &&
+                !/^\d+$/.test(p.id) &&
+                p.sender_id === m.sender_id &&
+                p.content === m.content,
+            );
+            if (oi !== -1) {
+              const copy = [...prev];
+              copy[oi] = m;
+              return copy;
+            }
             return [...prev, m];
           });
         },
@@ -185,20 +199,36 @@ function PrivateChat() {
       .subscribe();
 
     // Reconcile poll: picks up UPDATEs (e.g. delete-for-everyone tombstones
-    // from the other side) that arrive as row updates, not inserts.
+    // from the other side) that arrive as row updates, not inserts. Only
+    // the latest 300 rows, merged by id — fetching the whole room history
+    // every 5 s competed with the sync polls on a slow link.
     const reconcile = setInterval(async () => {
       const { data } = await supabase
         .from("messages")
         .select("*")
         .eq("room_code", room)
-        .order("created_at", { ascending: true });
+        .order("id", { ascending: false })
+        .limit(300);
       if (active && data) {
         setMessages((prev) => {
-          const fresh = data as Message[];
-          const same =
-            prev.length === fresh.length &&
-            prev.every((p, i) => p.id === fresh[i].id && p.content === fresh[i].content);
-          return same ? prev : fresh;
+          const fresh = (data as Message[]).slice().reverse();
+          const byId = new Map(fresh.map((m) => [String(m.id), m]));
+          let changed = false;
+          const merged = prev.map((p) => {
+            const f = byId.get(String(p.id));
+            if (f && f.content !== p.content) {
+              changed = true;
+              return f;
+            }
+            return p;
+          });
+          for (const f of fresh) {
+            if (!merged.some((p) => String(p.id) === String(f.id))) {
+              merged.push(f);
+              changed = true;
+            }
+          }
+          return changed ? merged : prev;
         });
       }
     }, 5000);

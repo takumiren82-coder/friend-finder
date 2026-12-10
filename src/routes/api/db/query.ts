@@ -9,9 +9,11 @@ export const Route = createFileRoute("/api/db/query")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        // Legit use is a handful of queries per screen + change polling;
-        // 900/min/IP is far above that and only bites bulk scrapers.
-        if (!ipRateLimitOk(request, "db-query", 900)) {
+        // Legit use is a handful of queries per screen + adaptive change
+        // polling (a message channel re-polls ~300 ms after each cycle,
+        // 2 queries per cycle, several channels per phone). 1800/min/IP
+        // covers that and still only bites bulk scrapers.
+        if (!ipRateLimitOk(request, "db-query", 1800)) {
           return Response.json(
             { data: null, error: { message: "Too many requests" } },
             { status: 429 },

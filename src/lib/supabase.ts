@@ -8,7 +8,9 @@
 //   tables   → D1, via POST /api/db/query        (src/lib/backend.server.ts)
 //   files    → KV, via /api/files/*              (buckets: gallery, status)
 //   realtime → polling over D1, via /api/rt/*    (broadcast + presence +
-//              postgres_changes on `messages`, ~900 ms cadence)
+//              postgres_changes on `messages`; adaptive cadence — next poll
+//              ~300 ms after the previous one finishes on message channels,
+//              ~700 ms otherwise, all requests in a cycle in parallel)
 //
 // The exported surface intentionally mimics the supabase-js calls the
 // screens already use (from/select/eq/insert/update/delete/upsert, storage
@@ -17,8 +19,8 @@
 // localStorage-based (src/lib/identity.ts) and never used Supabase auth.
 //
 // Known downgrades vs real Supabase: realtime latency is poll-bound
-// (~1 s instead of push), and KV file values cap at 25 MB, so very large
-// gallery videos cannot be stored yet.
+// (one request round-trip instead of push), and KV file values cap at
+// 25 MB, so very large gallery videos cannot be stored yet.
 
 export const GALLERY_BUCKET = "gallery";
 
@@ -157,6 +159,12 @@ class QueryBuilder {
     if (this.values !== undefined) spec.values = this.values;
     if (this.limitN !== undefined) spec.limit = this.limitN;
     if (this.onConflict) spec.onConflict = this.onConflict;
+    // Inserts that don't ask for the row back skip the server's select-back
+    // round trip — the chat send path is one of these, so this is pure
+    // send-latency saved.
+    if (this.action === "insert" || this.action === "upsert") {
+      spec.returning = this.wantRows || this.wantSingle;
+    }
     const res = await dbQuery(spec);
     if (res.error) return res;
     const rows = (res.data as Row[] | null) ?? [];
@@ -308,7 +316,8 @@ class CompatChannel {
   readonly name: string;
   private config: { broadcast?: { self?: boolean }; presence?: { key?: string } };
   private handlers: Handler[] = [];
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollInFlight = false;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private lastEventId = 0;
   private presence: Record<string, unknown[]> = {};
@@ -438,49 +447,87 @@ class CompatChannel {
         h.ready = true;
       }
       if (!this.subscribed) return;
-      const tick = () => void this.poll();
-      this.pollTimer = setInterval(tick, 900);
-      tick();
+      // Self-scheduling loop instead of a fixed interval: the next poll is
+      // queued only after the previous one finishes, so slow round trips
+      // (each request to the Worker+D1 can take 0.4–1.9 s) never pile up
+      // overlapping polls competing with each other. Message channels poll
+      // again 300 ms after finishing; broadcast/presence-only channels
+      // (watch, calls) every 700 ms. Coming back to the tab polls at once.
+      const loop = async () => {
+        if (!this.subscribed) return;
+        await this.poll();
+        if (!this.subscribed) return;
+        const fast = this.handlers.some(
+          (h) => h.kind === "postgres_changes" && h.table === "messages",
+        );
+        this.pollTimer = setTimeout(() => void loop(), fast ? 300 : 700);
+      };
+      void loop();
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", this.onVisible);
+      }
       cb?.("SUBSCRIBED");
     })();
     return this;
   }
 
+  private onVisible = (): void => {
+    if (document.visibilityState === "visible" && this.subscribed && !this.pollInFlight) {
+      void this.poll();
+    }
+  };
+
   private async poll(): Promise<void> {
-    // Broadcast + presence
+    if (this.pollInFlight) return;
+    this.pollInFlight = true;
+    try {
+      // Every request in the cycle runs IN PARALLEL. The old version awaited
+      // them one by one (rt/poll → new rows → updated rows), and with each
+      // Worker+D1 round trip taking 0.4–1.9 s a message could sit 2–5 s
+      // before it reached the screen. Now delivery costs one round trip.
+      const jobs: Promise<void>[] = [this.pollBroadcast()];
+      for (const h of this.handlers) {
+        if (h.kind === "postgres_changes" && h.ready) jobs.push(this.pollPg(h));
+      }
+      await Promise.all(jobs);
+    } finally {
+      this.pollInFlight = false;
+    }
+  }
+
+  private async pollBroadcast(): Promise<void> {
     try {
       const res = await api(
         `/api/rt/poll?channel=${encodeURIComponent(this.name)}&after=${this.lastEventId}`,
       );
-      if (res.ok) {
-        const json = (await res.json()) as {
-          events: { id: number; event: string; payload: Row; from: string }[];
-          presence: Record<string, unknown[]>;
-        };
-        const selfBroadcast = this.config.broadcast?.self === true;
-        for (const ev of json.events ?? []) {
-          this.lastEventId = Math.max(this.lastEventId, ev.id);
-          if (!selfBroadcast && ev.from === CLIENT_ID) continue;
-          for (const h of this.handlers) {
-            if (h.kind === "broadcast" && (h.event === "*" || h.event === ev.event)) {
-              try {
-                h.cb({ type: "broadcast", event: ev.event, payload: ev.payload });
-              } catch {
-                /* handler errors must not kill the poll loop */
-              }
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        events: { id: number; event: string; payload: Row; from: string }[];
+        presence: Record<string, unknown[]>;
+      };
+      const selfBroadcast = this.config.broadcast?.self === true;
+      for (const ev of json.events ?? []) {
+        this.lastEventId = Math.max(this.lastEventId, ev.id);
+        if (!selfBroadcast && ev.from === CLIENT_ID) continue;
+        for (const h of this.handlers) {
+          if (h.kind === "broadcast" && (h.event === "*" || h.event === ev.event)) {
+            try {
+              h.cb({ type: "broadcast", event: ev.event, payload: ev.payload });
+            } catch {
+              /* handler errors must not kill the poll loop */
             }
           }
         }
-        const newPresence = json.presence ?? {};
-        if (JSON.stringify(newPresence) !== JSON.stringify(this.presence)) {
-          this.presence = newPresence;
-          for (const h of this.handlers) {
-            if (h.kind === "presence") {
-              try {
-                h.cb();
-              } catch {
-                /* ignore */
-              }
+      }
+      const newPresence = json.presence ?? {};
+      if (JSON.stringify(newPresence) !== JSON.stringify(this.presence)) {
+        this.presence = newPresence;
+        for (const h of this.handlers) {
+          if (h.kind === "presence") {
+            try {
+              h.cb();
+            } catch {
+              /* ignore */
             }
           }
         }
@@ -488,10 +535,14 @@ class CompatChannel {
     } catch {
       /* next tick retries */
     }
-    // postgres_changes (new rows surface as INSERT deliveries)
-    for (const h of this.handlers) {
-      if (h.kind !== "postgres_changes" || !h.ready) continue;
-      const res = await dbQuery({
+  }
+
+  private async pollPg(h: PgHandler): Promise<void> {
+    // New rows (INSERT deliveries) and edits to existing rows (UPDATE
+    // deliveries via updated_at — delete-for-everyone tombstones, read
+    // marks) are fetched in parallel, then delivered in order.
+    const [res, ures] = await Promise.all([
+      dbQuery({
         table: h.table,
         action: "select",
         columns: "*",
@@ -501,43 +552,41 @@ class CompatChannel {
         ],
         order: [{ col: "id", ascending: true }],
         limit: 100,
-      });
-      const rows = (res.data as Row[] | null) ?? [];
-      const delivered = new Set<number>();
-      for (const row of rows) {
-        h.lastId = Math.max(h.lastId, Number(row.id ?? 0));
-        delivered.add(Number(row.id ?? 0));
-        try {
-          h.cb({ eventType: "INSERT", new: row, old: {}, table: h.table });
-        } catch {
-          /* ignore */
-        }
+      }),
+      h.table === "messages" && h.lastUpd
+        ? dbQuery({
+            table: h.table,
+            action: "select",
+            columns: "*",
+            filters: [
+              { col: h.filterCol, op: "eq", value: h.filterVal },
+              { col: "updated_at", op: "gt", value: h.lastUpd },
+            ],
+            order: [{ col: "updated_at", ascending: true }],
+            limit: 100,
+          })
+        : Promise.resolve(null),
+    ]);
+    const rows = (res.data as Row[] | null) ?? [];
+    const delivered = new Set<number>();
+    for (const row of rows) {
+      h.lastId = Math.max(h.lastId, Number(row.id ?? 0));
+      delivered.add(Number(row.id ?? 0));
+      try {
+        h.cb({ eventType: "INSERT", new: row, old: {}, table: h.table });
+      } catch {
+        /* ignore */
       }
-      // Edits to existing rows (delete-for-everyone tombstones, read marks)
-      // surface as UPDATE deliveries via the updated_at stamp.
-      if (h.table === "messages" && h.lastUpd) {
-        const ures = await dbQuery({
-          table: h.table,
-          action: "select",
-          columns: "*",
-          filters: [
-            { col: h.filterCol, op: "eq", value: h.filterVal },
-            { col: "updated_at", op: "gt", value: h.lastUpd },
-          ],
-          order: [{ col: "updated_at", ascending: true }],
-          limit: 100,
-        });
-        const urows = (ures.data as Row[] | null) ?? [];
-        for (const row of urows) {
-          const u = String(row.updated_at ?? "");
-          if (u > h.lastUpd) h.lastUpd = u;
-          if (delivered.has(Number(row.id ?? 0))) continue;
-          try {
-            h.cb({ eventType: "UPDATE", new: row, old: {}, table: h.table });
-          } catch {
-            /* ignore */
-          }
-        }
+    }
+    const urows = (ures?.data as Row[] | null) ?? [];
+    for (const row of urows) {
+      const u = String(row.updated_at ?? "");
+      if (u > h.lastUpd) h.lastUpd = u;
+      if (delivered.has(Number(row.id ?? 0))) continue;
+      try {
+        h.cb({ eventType: "UPDATE", new: row, old: {}, table: h.table });
+      } catch {
+        /* ignore */
       }
     }
   }
@@ -545,8 +594,11 @@ class CompatChannel {
   async unsubscribe(): Promise<"ok"> {
     this.subscribed = false;
     if (this.pollTimer) {
-      clearInterval(this.pollTimer);
+      clearTimeout(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisible);
     }
     if (this.trackedState) await this.untrack();
     if (this.heartbeatTimer) {
