@@ -21,14 +21,17 @@ export function Buffering({ active, label }: { active: boolean; label?: string }
     };
   }, []);
 
-  // Small delay so a fast load never flashes the pill; hides instantly.
+  // Generous delay so a normal sync/load never flashes the pill — it only
+  // appears when something is genuinely slow (>900 ms) or offline, and
+  // hides instantly on recovery. (2026-12-12: user reported the
+  // "Syncing messages…" pill flashing again and again on every entry.)
   useEffect(() => {
     const on = active || offline;
     if (!on) {
       setShow(false);
       return;
     }
-    const t = setTimeout(() => setShow(true), 250);
+    const t = setTimeout(() => setShow(true), offline ? 250 : 900);
     return () => clearTimeout(t);
   }, [active, offline]);
 

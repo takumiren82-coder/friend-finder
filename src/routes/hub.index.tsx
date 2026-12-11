@@ -299,27 +299,91 @@ function PrivateHub() {
   useEffect(() => {
     if (!room) return;
     let live = true;
+    // Highest real (numeric) message id seen — drives the silent
+    // incremental catch-up below so we never refetch the whole room.
+    let lastId = 0;
+    const noteId = (m: Message) => {
+      const n = Number(m.id);
+      if (Number.isFinite(n) && n > lastId) lastId = n;
+    };
+    const mergeFresh = (fresh: Message[]) => {
+      if (!fresh.length) return;
+      fresh.forEach(noteId);
+      setMessages((prev) => {
+        const byId = new Map(prev.map((p) => [String(p.id), p]));
+        let changed = false;
+        const next = prev.map((p) => {
+          const f = fresh.find((x) => String(x.id) === String(p.id));
+          if (f && f.content !== p.content) {
+            changed = true;
+            return f;
+          }
+          return p;
+        });
+        for (const f of fresh) {
+          if (!byId.has(String(f.id))) {
+            // Swap my optimistic temp copy for the stored row.
+            const oi = next.findIndex(
+              (p) =>
+                String(p.id).startsWith("tmp-") &&
+                p.sender === f.sender &&
+                p.content === f.content,
+            );
+            if (oi !== -1) next[oi] = f;
+            else next.push(f);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+    // Silent catch-up: only rows newer than what we already have. Never
+    // touches the syncing pill — routine sync stays invisible.
+    const catchUp = async () => {
+      if (!live || !lastId) return;
+      const { data } = await supabase
+        .from("messages")
+        .select("*")
+        .eq("room_code", room)
+        .gt("id", lastId)
+        .order("id", { ascending: true })
+        .limit(100);
+      if (live && data) mergeFresh(data as Message[]);
+    };
     // Paint the cached transcript immediately (no blank list on re-entry).
     const cached = readMsgCache<Message>(room);
     if (cached.length) {
+      cached.forEach(noteId);
       setMessages(cached);
       setLoadingMsgs(false);
     } else {
       setLoadingMsgs(true);
     }
     (async () => {
+      // Latest 300 only — fetching the entire room history on every entry
+      // made the syncing pill sit there while old messages downloaded.
       const { data } = await supabase
         .from("messages")
         .select("*")
         .eq("room_code", room)
-        .order("created_at", { ascending: true });
+        .order("id", { ascending: false })
+        .limit(300);
       if (!live) return;
       if (data) {
-        setMessages(data as Message[]);
-        writeMsgCache(room, data as Message[]);
+        const rows = (data as Message[]).slice().reverse();
+        rows.forEach(noteId);
+        setMessages((prev) => {
+          const temps = prev.filter((p) => String(p.id).startsWith("tmp-"));
+          return temps.length ? [...rows, ...temps] : rows;
+        });
+        writeMsgCache(room, rows);
       }
       setLoadingMsgs(false);
     })();
+    // Safety net if the realtime socket drops (mobile network, presence
+    // hiccup): quiet incremental poll so messages still arrive fast
+    // without any visible syncing/connecting state.
+    const safety = setInterval(catchUp, 8000);
 
     const channel = supabase
       .channel(`room:${room}`, { config: { presence: { key: myId } } })
@@ -327,12 +391,28 @@ function PrivateHub() {
         "postgres_changes",
         { event: "*", schema: "public", table: "messages", filter: `room_code=eq.${room}` },
         (payload) => {
+          const m0 = payload.new as Message;
+          if (m0?.id) noteId(m0);
           setMessages((prev) => {
             const m = payload.new as Message;
             if (!m || !m.id) return prev;
             if (m.sender !== myId) setPartnerLastActive(Date.now());
             const i = prev.findIndex((p) => p.id === m.id);
-            if (i === -1) return [...prev, m];
+            if (i === -1) {
+              // My optimistic temp copy: swap in place, no duplicate.
+              const oi = prev.findIndex(
+                (p) =>
+                  String(p.id).startsWith("tmp-") &&
+                  p.sender === m.sender &&
+                  p.content === m.content,
+              );
+              if (oi !== -1) {
+                const copy = [...prev];
+                copy[oi] = m;
+                return copy;
+              }
+              return [...prev, m];
+            }
             const copy = [...prev];
             copy[i] = m;
             return copy;
@@ -364,13 +444,20 @@ function PrivateHub() {
       .subscribe(async (status) => {
         if (status === "SUBSCRIBED") {
           await channel.track({ user: myId, name: nameRef.current, at: Date.now() });
+          // Reconnect (or first connect): quietly fetch anything missed
+          // while the socket was down — no syncing pill for this.
+          void catchUp();
         }
+        // CHANNEL_ERROR / TIMED_OUT: supabase-js retries the socket on its
+        // own and the silent catch-up poll above covers delivery meanwhile,
+        // so no connecting banner is shown for routine reconnects.
       });
 
     channelRef.current = channel;
 
     return () => {
       live = false;
+      clearInterval(safety);
       channelRef.current = null;
       if (typingTimeout.current) clearTimeout(typingTimeout.current);
       setPartnerTyping(false);
@@ -660,7 +747,21 @@ function PrivateHub() {
           content,
         )
       : content;
-    // Insert and use the real DB row so realtime can't duplicate it.
+    // Optimistic: show my message instantly, then swap the temp copy for
+    // the real DB row when the insert returns (realtime/catch-up dedupe
+    // by content, so it never shows twice). Before this, sending waited
+    // on the full insert round-trip and chat felt slow.
+    const tmpId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: tmpId,
+        room_code: room,
+        sender: myId,
+        content: wire,
+        created_at: new Date().toISOString(),
+      } as Message,
+    ]);
     const { data, error } = await supabase
       .from("messages")
       .insert({ room_code: room, sender: myId, content: wire })
@@ -668,13 +769,16 @@ function PrivateHub() {
       .single();
     if (error) {
       console.error("Message send failed:", error.message);
+      setMessages((prev) => prev.filter((p) => p.id !== tmpId));
       return;
     }
     if (data) {
       setMessages((prev) => {
         const m = data as Message;
-        if (prev.some((p) => p.id === m.id)) return prev;
-        return [...prev, m];
+        if (prev.some((p) => p.id === m.id)) {
+          return prev.filter((p) => p.id !== tmpId);
+        }
+        return prev.map((p) => (p.id === tmpId ? m : p));
       });
     }
   };
